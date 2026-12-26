@@ -1,0 +1,9 @@
+process.env.NODE_ENV = 'test';
+process.env.DATABASE_URL = 'file:/tmp/atomkit-vitest.db';
+process.env.AGENT_TURN_DELAY_MS = '0';
+process.env.MULTI_AGENT_MODE = 'deterministic';
+process.env.ARK_API_KEY = '';
+process.env.OPENAI_API_KEY = '';
+process.env.AI_VERSION_SUMMARY = 'false';
+process.env.RATE_LIMIT_MAX = '10000';
+process.env.LOG_LEVEL = 'silent';

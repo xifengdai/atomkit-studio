@@ -1,0 +1,45 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+build/
+*.tsbuildinfo
+
+# Environment and secrets
+.env
+.env.local
+.env.*.local
+*.key
+*.pem
+
+# SQLite and local data
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+/data/
+/apps/server/prisma/*.db*
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Test and editor artifacts
+coverage/
+playwright-report/
+test-results/
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Local scratch
+.scratch/
+tmp/
+
+# Candidate-facing submission brief: kept locally for pasting into the exam form, intentionally not versioned
+docs/atoms-demo-design/09-exam-submission-brief.md

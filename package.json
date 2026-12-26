@@ -1,0 +1,31 @@
+{
+  "name": "atomkit-studio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AtomKit Studio — constrained AppSpec multi-agent app generator demo",
+  "packageManager": "pnpm@10.32.1",
+  "engines": {
+    "node": ">=20.19.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @atomkit/shared build && pnpm -r --parallel dev",
+    "build": "pnpm --filter @atomkit/shared build && pnpm --filter @atomkit/web build && pnpm --filter @atomkit/server build",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "typecheck": "pnpm -r typecheck && pnpm typecheck:e2e",
+    "typecheck:e2e": "tsc -p tsconfig.e2e.json",
+    "db:generate": "pnpm --filter @atomkit/server prisma generate",
+    "db:push": "pnpm --filter @atomkit/server prisma db push",
+    "db:migrate": "pnpm --filter @atomkit/server prisma migrate dev",
+    "db:deploy": "pnpm --filter @atomkit/server prisma migrate deploy"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/node": "^24.10.1",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  }
+}

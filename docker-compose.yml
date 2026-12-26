@@ -1,0 +1,35 @@
+services:
+  atomkit:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8787:8787"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "8787"
+      DATABASE_URL: file:/data/atomkit.db
+      WEB_DIST_DIR: apps/web/dist
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8787}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
+      MULTI_AGENT_MODE: ${MULTI_AGENT_MODE:-auto}
+      MODEL_PROVIDER: ${MODEL_PROVIDER:-ark-agent-plan}
+      ARK_BASE_URL: ${ARK_BASE_URL:-https://ark.cn-beijing.volces.com/api/plan/v3}
+      ARK_MODEL: ${ARK_MODEL:-ark-code-latest}
+      ARK_API_KEY: ${ARK_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+      AI_VERSION_SUMMARY: ${AI_VERSION_SUMMARY:-true}
+      PROVIDER_ALLOW_BROWSER_KEY: ${PROVIDER_ALLOW_BROWSER_KEY:-true}
+      PROVIDER_ALLOW_CUSTOM_BASE_URL: ${PROVIDER_ALLOW_CUSTOM_BASE_URL:-false}
+      PROVIDER_ALLOW_LOOPBACK_BASE_URL: ${PROVIDER_ALLOW_LOOPBACK_BASE_URL:-false}
+      PROVIDER_CREDENTIAL_TTL_MS: ${PROVIDER_CREDENTIAL_TTL_MS:-1800000}
+      RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-600}
+    volumes:
+      - atomkit-data:/data
+    restart: unless-stopped
+
+volumes:
+  atomkit-data:

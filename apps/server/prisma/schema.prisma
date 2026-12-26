@@ -1,0 +1,370 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Project {
+  id                String   @id @default(cuid())
+  workspaceId       String   @default("local")
+  name              String
+  prompt            String
+  templateId        String?
+  teamMode          Boolean  @default(true)
+  inputMode         String   @default("build")
+  slug              String?
+  starred           Boolean  @default(false)
+  status            String   @default("active")
+  workingSpecJson   String
+  currentVersionId  String?
+  publishedSiteId   String?
+  queuePaused       Boolean  @default(false)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  messages          Message[]
+  runs              AgentRun[]
+  versions          AppVersion[]
+  records           EntityRecord[]
+  interactions      AgentInteraction[]
+  queueItems        PromptQueueItem[]
+  publishedSite     PublishedSite?
+}
+
+model Message {
+  id              String   @id @default(cuid())
+  projectId       String
+  role            String   @default("user")
+  authorAgent     String?
+  clientMessageId String?
+  kind            String   @default("text")
+  content         String
+  metadataJson    String?
+  feedback        String?
+  createdAt       DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  run     AgentRun?
+
+  @@index([projectId, createdAt])
+}
+
+model AgentRun {
+  id                  String   @id @default(cuid())
+  projectId           String
+  messageId           String?  @unique
+  status              String   @default("queued")
+  phase               String?  @default("queued")
+  currentStep         String?
+  orchestrationMode   String   @default("multi-agent-local")
+  generatorMode       String   @default("deterministic")
+  providerId          String?
+  provider            String?
+  providerSource      String?
+  model               String?
+  promptTokens        Int      @default(0)
+  completionTokens    Int      @default(0)
+  totalTokens         Int      @default(0)
+  budgetJson          String?
+  negotiationStateJson String?
+  interactionId       String?
+  error               String?
+  cancelRequested     Boolean  @default(false)
+  startedAt           DateTime?
+  finishedAt          DateTime?
+  createdAt           DateTime @default(now())
+
+  project  Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  message  Message?       @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  events   AgentEvent[]
+  messages AgentMessage[]
+  proposals AgentProposal[]
+  critiques AgentCritique[]
+
+  @@index([projectId, createdAt])
+  @@index([status])
+}
+
+model AgentEvent {
+  id         String   @id @default(cuid())
+  runId      String
+  sequence   Int
+  type       String
+  agent      String?
+  message    String?
+  payloadJson String?
+  createdAt  DateTime @default(now())
+
+  run AgentRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, sequence])
+  @@index([runId, sequence])
+}
+
+model AgentMessage {
+  id               String   @id @default(cuid())
+  runId            String
+  sequence         Int
+  round            Int      @default(0)
+  fromAgent        String
+  toAgent          String?
+  kind             String   @default("message")
+  topicKey         String?
+  proposalId       String?
+  parentMessageId  String?
+  content          String
+  payloadJson      String?
+  confidence       Float?
+  durationMs       Int?
+  promptTokens     Int?
+  completionTokens Int?
+  createdAt        DateTime @default(now())
+
+  run AgentRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, sequence])
+  @@index([runId, round])
+}
+
+model AgentProposal {
+  id               String   @id @default(cuid())
+  runId            String
+  round            Int      @default(0)
+  topicKey         String
+  authorAgent      String
+  kind             String
+  baseVersionId    String?
+  parentProposalId String?
+  status           String   @default("proposed")
+  title            String
+  rationale        String
+  payloadJson      String
+  confidence       Float?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  run       AgentRun         @relation(fields: [runId], references: [id], onDelete: Cascade)
+  critiques AgentCritique[]
+
+  @@index([runId, topicKey])
+}
+
+model AgentCritique {
+  id                 String   @id @default(cuid())
+  runId              String
+  proposalId         String
+  reviewerAgent      String
+  verdict            String
+  severity           String   @default("warning")
+  content            String
+  issuesJson         String?
+  suggestedPatchJson String?
+  createdAt          DateTime @default(now())
+
+  run      AgentRun      @relation(fields: [runId], references: [id], onDelete: Cascade)
+  proposal AgentProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+
+  @@index([runId])
+}
+
+model AgentInteraction {
+  id              String   @id @default(cuid())
+  runId           String?
+  projectId       String
+  kind            String   @default("question")
+  status          String   @default("pending")
+  title           String
+  prompt          String
+  schemaJson      String?
+  optionsJson     String?
+  responseJson    String?
+  responseText    String?
+  createdByAgent  String?
+  expiresAt       DateTime?
+  answeredAt      DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, status])
+}
+
+model PromptQueueItem {
+  id               String   @id @default(cuid())
+  projectId        String
+  messageId        String?
+  clientMessageId  String?
+  content          String
+  position         Int      @default(0)
+  status           String   @default("queued")
+  requestedBy      String   @default("reviewer")
+  selectionJson    String?
+  providerOverrideJson String?
+  lastError        String?
+  sentAt           DateTime?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, clientMessageId])
+  @@index([projectId, status, position])
+}
+
+model AppVersion {
+  id                  String   @id @default(cuid())
+  projectId           String
+  versionNumber       Int
+  label               String
+  title               String?
+  description         String?
+  changeSummaryJson   String?
+  specJson            String
+  aiSummary           String?
+  summaryStatus       String   @default("ready")
+  summaryProvider     String?
+  summaryModel        String?
+  summaryGeneratedAt  DateTime?
+  tag                 String?
+  thumbnailJson       String?
+  source              String   @default("chat")
+  creatorDisplayName  String?
+  parentVersionId     String?
+  createdAt           DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, versionNumber])
+  @@index([projectId, createdAt])
+}
+
+model PublishedSite {
+  id                String   @id @default(cuid())
+  projectId         String   @unique
+  versionId         String
+  slug              String   @unique
+  title             String
+  description       String?
+  category          String?  @default("General")
+  showInDiscover    Boolean  @default(true)
+  isPublished       Boolean  @default(true)
+  viewCount         Int      @default(0)
+  remixCount        Int      @default(0)
+  publishedAt       DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([slug])
+  @@index([showInDiscover, isPublished])
+}
+
+model EntityRecord {
+  id         String   @id @default(cuid())
+  projectId  String
+  entityName String
+  dataJson   String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, entityName])
+}
+
+model ProviderConfig {
+  id                  String   @id @default(cuid())
+  workspaceId         String   @default("local")
+  label               String
+  kind                String
+  protocol            String
+  baseUrl             String
+  model               String?
+  encryptedApiKey     String?
+  keyHint             String?
+  settingsJson        String?
+  enabled             Boolean  @default(true)
+  isDefault           Boolean  @default(false)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+}
+
+/// Browser-local demo workspace. Projects/Automations keep a loose
+/// workspaceId string (same convention as Project.workspaceId) instead of a
+/// hard FK retrofit; the fixed "local" row is seeded as the system default.
+model Workspace {
+  id                String   @id @default(cuid())
+  name              String
+  description       String?
+  avatarColor       String?
+  isDefault         Boolean  @default(false)
+  // 'system' = inherit server defaults; 'solo'/'team' force the agent mode.
+  agentMode         String   @default("system")
+  // Optional model/provider binding; null means use the system provider chain.
+  providerRef       String?
+  model             String?
+  // JSON string[] of enabled agent keys (mike/emma/bob/alex); [] = all/system.
+  enabledAgentsJson String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([isDefault])
+}
+
+/// User-created scheduled automation. Scheduling is executed by the in-process
+/// backend scheduler (see services/automation-scheduler.ts); every real
+/// execution creates an AutomationRun and drives the existing orchestrator.
+model Automation {
+  id              String   @id @default(cuid())
+  workspaceId     String   @default("local")
+  name            String
+  task            String
+  enabled         Boolean  @default(true)
+  // 'new_chat' creates a fresh project+initial run; 'existing_chat' posts the
+  // task into projectId (edit run, or persistent queue when a run is active).
+  runScope        String   @default("new_chat")
+  projectId       String?
+  // Schedule contract (mirrors the Create-an-automation modal):
+  // frequency is the high-level preset; repeatUnit/intervalValue drive custom.
+  frequency       String   @default("custom")
+  repeatUnit      String   @default("daily")
+  intervalValue   Int      @default(1)
+  // "HH:MM" 24h wall time in timezone; null for hourly intervals.
+  timeOfDay       String?  @default("09:00")
+  timezone        String   @default("Asia/Shanghai")
+  notifyLevel     String   @default("important")
+  nextRunAt       DateTime?
+  lastRunAt       DateTime?
+  lastStatus      String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  runs            AutomationRun[]
+
+  @@index([workspaceId])
+  @@index([enabled, nextRunAt])
+}
+
+model AutomationRun {
+  id            String    @id @default(cuid())
+  automationId  String
+  status        String    @default("running")
+  trigger       String    @default("manual")
+  projectId     String?
+  agentRunId    String?
+  messageId     String?
+  detail        String?
+  error         String?
+  startedAt     DateTime  @default(now())
+  finishedAt    DateTime?
+  createdAt     DateTime  @default(now())
+
+  automation Automation @relation(fields: [automationId], references: [id], onDelete: Cascade)
+
+  @@index([automationId, startedAt])
+  @@index([status])
+}
