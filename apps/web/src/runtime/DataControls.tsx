@@ -6,6 +6,7 @@ import type { AppSpec, EntityField, EntitySpec, RecordItem } from '../lib/types'
 import { useT } from '../i18n';
 import { translateExternal } from '../i18n/store';
 import { DataScopeContext, useRuntimeNavigation } from './context';
+import { AiFieldAssist } from './AiControls';
 
 type FormValues = Record<string, string | boolean>;
 
@@ -142,6 +143,13 @@ export function RecordForm({ spec, entityName, fieldNames, submitLabel, successM
         <label key={field.name} className="runtime-field">
           <span>{field.label}{field.required && <em>*</em>}</span>
           <FieldInput field={field} value={values[field.name] ?? ''} onChange={(next) => setValues((current) => ({ ...current, [field.name]: next }))} invalid={Boolean(errors[field.name])} />
+          <AiFieldAssist
+            spec={spec}
+            entity={entity}
+            field={field}
+            values={values}
+            onApply={(targetField, nextValue) => setValues((current) => ({ ...current, [targetField]: nextValue }))}
+          />
           {errors[field.name] ? <small className="field-error">{errors[field.name]}</small> : field.helpText ? <small>{field.helpText}</small> : null}
         </label>
       ))}
@@ -158,13 +166,14 @@ export function RecordForm({ spec, entityName, fieldNames, submitLabel, successM
 }
 
 interface EditorModalProps {
+  spec: AppSpec;
   entity: EntitySpec;
   scope: DataScope;
   record: RecordItem | null;
   onClose: () => void;
 }
 
-function RecordEditorModal({ entity, scope, record, onClose }: EditorModalProps) {
+function RecordEditorModal({ spec, entity, scope, record, onClose }: EditorModalProps) {
   const t = useT();
   const [values, setValues] = useState<FormValues>(() => buildInitialValues(entity, record));
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -204,6 +213,13 @@ function RecordEditorModal({ entity, scope, record, onClose }: EditorModalProps)
               <label key={field.name} className={field.type === 'textarea' ? 'runtime-field runtime-field-wide' : 'runtime-field'}>
                 <span>{field.label}{field.required && <em>*</em>}</span>
                 <FieldInput field={field} value={values[field.name] ?? ''} onChange={(next) => setValues((current) => ({ ...current, [field.name]: next }))} invalid={Boolean(errors[field.name])} />
+                <AiFieldAssist
+                  spec={spec}
+                  entity={entity}
+                  field={field}
+                  values={values}
+                  onApply={(targetField, nextValue) => setValues((current) => ({ ...current, [targetField]: nextValue }))}
+                />
                 {errors[field.name] && <small className="field-error">{errors[field.name]}</small>}
               </label>
             ))}
@@ -334,7 +350,7 @@ export function EntityTable({ spec, entityName, columns, pageSize = 8, searchabl
       )}
 
       {editorOpen && dataScope && (
-        <RecordEditorModal entity={entity} scope={dataScope} record={editing} onClose={() => setEditorOpen(false)} />
+        <RecordEditorModal spec={spec} entity={entity} scope={dataScope} record={editing} onClose={() => setEditorOpen(false)} />
       )}
     </div>
   );

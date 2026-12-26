@@ -4,6 +4,7 @@ export * from './artifacts.js';
 export * from './generator.js';
 export * from './negotiation.js';
 export * from './provider.js';
+export * from './runtime-ai.js';
 export * from './seed-data.js';
 export * from './templates.js';
 export * from './version-summary.js';

@@ -113,6 +113,11 @@ export type AppSpec = {
     dataMode?: 'server' | 'local' | string;
     showAttribution?: boolean;
   };
+  /** Optional runtime AI assist policy. Missing key means the demo defaults (enabled). */
+  ai?: {
+    enabled?: boolean;
+    assistant?: boolean;
+  };
   visualOverrides?: Record<string, BlockStyle>;
 };
 
@@ -203,6 +208,12 @@ export const AppSpecSchema = z.object({
       showAttribution: z.boolean().optional(),
     })
     .passthrough()
+    .optional(),
+  ai: z
+    .object({
+      enabled: z.boolean().optional(),
+      assistant: z.boolean().optional(),
+    })
     .optional(),
   visualOverrides: z.record(z.string(), VisualBlockStyleSchema).optional(),
 });

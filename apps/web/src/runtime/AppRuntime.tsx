@@ -7,6 +7,7 @@ import { DataScopeProvider } from './DataControls';
 import { RuntimeNavigationContext } from './context';
 import { BlockRenderer } from './Blocks';
 import { RuntimeGlobalNav } from './RuntimeGlobalNav';
+import { AiAssistantDrawer } from './AiControls';
 
 interface AppRuntimeProps {
   spec: AppSpec;
@@ -90,6 +91,7 @@ export function AppRuntime({
             <div className="runtime-attribution">{t('AtomKit Demo Runtime · 数据保存在当前演示数据库')}</div>
           )}
         </div>
+        <AiAssistantDrawer spec={spec} embedded={embedded} />
       </RuntimeNavigationContext.Provider>
     </DataScopeProvider>
   );

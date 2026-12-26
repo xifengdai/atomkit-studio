@@ -12,6 +12,7 @@ import { runRoutes } from './routes/run-routes.js';
 import { queueAndInteractionRoutes } from './routes/queue-routes.js';
 import { versionRoutes } from './routes/version-routes.js';
 import { dataRoutes } from './routes/data-routes.js';
+import { aiRoutes } from './routes/ai-routes.js';
 import { publishRoutes } from './routes/publish-routes.js';
 import { publicRoutes } from './routes/public-routes.js';
 import { automationRoutes } from './routes/automation-routes.js';
@@ -86,6 +87,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(queueAndInteractionRoutes);
   await app.register(versionRoutes);
   await app.register(dataRoutes);
+  await app.register(aiRoutes);
   await app.register(publishRoutes);
   await app.register(publicRoutes);
   await app.register(automationRoutes);

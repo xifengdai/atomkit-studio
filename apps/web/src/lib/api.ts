@@ -237,6 +237,13 @@ export const api = {
   deleteProjectRecord: (projectId: string, entity: string, recordId: string): Promise<{ id: string }> =>
     request<{ id: string }>(`/projects/${projectId}/data/${entity}/${recordId}`, { method: 'DELETE' }),
 
+  getProjectAiStatus: (projectId: string): Promise<Record<string, unknown>> =>
+    request(`/projects/${projectId}/ai/status`),
+  runProjectAiAction: (projectId: string, body: import('./runtime-ai').AiActionBody): Promise<import('./runtime-ai').AiResult> =>
+    request(`/projects/${projectId}/ai/actions`, { method: 'POST', body: jsonBody(body) }),
+  runPublicAiAction: (slug: string, body: import('./runtime-ai').AiActionBody): Promise<import('./runtime-ai').AiResult> =>
+    request(`/public/sites/${slug}/ai/actions`, { method: 'POST', body: jsonBody(body) }),
+
   getPublicSite: (slug: string): Promise<{ site?: PublishInfo; spec: AppSpec; publishedVersionId?: string } | AppSpec> =>
     request(`/public/sites/${slug}`),
   listPublicRecords: (slug: string, entity: string, query?: QueryParams): Promise<RecordItem[] | RecordListResponse> =>

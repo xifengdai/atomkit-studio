@@ -82,6 +82,13 @@ export const env = {
 
   rateLimitMax: number('RATE_LIMIT_MAX', 600),
 
+  // Runtime AI Assist quotas. In-memory fixed windows (single-process demo);
+  // restarting the server resets counters.
+  aiProjectDailyRequests: number('AI_PROJECT_DAILY_REQUESTS', 200),
+  aiProjectDailyTokens: number('AI_PROJECT_DAILY_TOKENS', 120_000),
+  aiPublicSiteDailyRequests: number('AI_PUBLIC_SITE_DAILY_REQUESTS', 100),
+  aiPublicIpHourlyRequests: number('AI_PUBLIC_IP_HOURLY_REQUESTS', 20),
+
   automationSchedulerEnabled: boolean('AUTOMATION_SCHEDULER_ENABLED', true),
   automationSchedulerIntervalMs: number('AUTOMATION_SCHEDULER_INTERVAL_MS', 30_000),
 };

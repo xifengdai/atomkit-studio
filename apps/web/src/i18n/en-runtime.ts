@@ -15,6 +15,25 @@ export const enRuntime: Dictionary = {
   'AtomKit Demo Runtime · 数据保存在当前演示数据库':
     'AtomKit Demo Runtime · Data is stored in the current demo database',
 
+  // ── runtime/AiControls.tsx (Runtime AI Assist) ─────────────────────────
+  'AI 智能分类': 'AI categorize',
+  'AI 生成中…': 'AI is generating…',
+  'AI 建议': 'AI suggestion',
+  'AI 模型': 'AI model',
+  '本地引擎': 'Local engine',
+  '低置信度': 'Low confidence',
+  '采用建议': 'Apply suggestion',
+  '重新生成': 'Regenerate',
+  'AI 暂时不可用': 'AI is temporarily unavailable',
+  'AI 助手': 'AI assistant',
+  'AI 正在思考…': 'AI is thinking…',
+  '向 AI 助手提问…': 'Ask the AI assistant…',
+  '今日 AI 额度已用完，请稍后再试': "Today's AI quota is used up. Please try again later.",
+  '向 AI 助手提问，例如：总结一下最近的记录':
+    'Ask the AI assistant, e.g. summarize the latest records',
+  'AI 助手基于当前应用记录回答，不会替你修改数据。':
+    'The AI assistant answers from this app’s records and never modifies data for you.',
+
   // ── runtime/RuntimeGlobalNav.tsx + Blocks.tsx navigation ───────────────
   '应用导航': 'App navigation',
   '切换导航菜单': 'Toggle navigation menu',

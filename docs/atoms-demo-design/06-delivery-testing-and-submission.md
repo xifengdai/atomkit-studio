@@ -13,6 +13,8 @@
 >
 > 2026-12-26 第五轮（全站中文化扫尾）追加：针对“切换语言后左栏、设置项及其他页面展示仍是英文/中英混排”的反馈，在不破坏 zh⇄en 切换与英文字典门禁的前提下，完成外壳、库页、Automations、Studio、Runtime 与五套内置模板 AppSpec 内容的中文化；新增 `studio/event-labels.ts` 对服务端持久化英文事件/枚举做展示层双轨本地化，最后清理 30 个残留混排规范 key（含 Dashboard/Discover/NotFound/Automation/Publish 等）与 `Question` 兜底，E2E 选择器统一为中英双语（含候选字符串 helper）。最终 **238/238 Vitest（21 文件）**、`pnpm typecheck`、`pnpm build`（`index-B6WgME9A.js`）与 **33/33 Playwright（11 spec，1.1m）** 全绿；保留英文的边界（品牌/机器标识/服务端自由文本审计正文）与未外发声明见 [§3.4.7](#347-2026-12-26-全站中文化扫尾左栏--设置--各一级页--studio--内置模板--e2e-双语选择器)。
 
+> 2026-12-26 第六轮（真实 Model Brain 接通修复 + 运行时 AI Assist 切片）追加：配置服务端 `ARK_API_KEY` 后定位「对话仍是预设文案」三层根因（旧 8899 进程显式空 Key + `MULTI_AGENT_MODE=deterministic` 压制 dotenv 注入；设置页浏览器 Key 仅用于 `/provider/test` 连通测试、不随 Run 发送；`ark-code-latest` 隐藏推理 token 占满小 `max_tokens` 导致 HTTP 200 但 `content` 为空、一次失败即永久降级），以通用 `ChatRequestDTO.disableReasoning` 意图映射 Ark 专属 `thinking:{type:'disabled'}`，并给 Brain 调用加 1200 token 地板与一次 2400 扩容重试；真实 Team Run 全程 `multi-agent-real`、零降级消息。该修复作为独立本地提交 `abfac71` 落在 `0d4f12a` 之上（未 push、仓库无 remote）。随后按用户选定范围新增**生成应用内可选 AI 动作**（记录摘要 / 智能分类 / 应用内助手）：shared 确定性派生动作白名单（`AppSpec.ai` 可关，旧 Spec 默认开），服务端三个代理端点（项目态 status/actions + 公开 `/p` actions），内存固定窗口配额（项目 200 次/日 + 120k tokens/日；公开每站点 100 次/日 + 每 IP 20 次/小时，IP 仅存 sha256+进程随机盐哈希），浏览器伪造 Key/BaseURL 被 Zod strip，远程模型任何失败都静默降级到确定性本地引擎；前端在 RecordForm/编辑 Modal 字段旁渲染「✨ AI 摘要 / AI 智能分类」（跨字段读源，采用只写表单 state、保存仍走原校验与记录 API），并以 Portal 挂载右下角 AI 助手抽屉（仅 `/preview/:id` 与 `/p/:slug` 独立运行时显示）。最终 **276/276 Vitest（26 个文件）**、**35/35 Playwright（12 个 spec，约 1.2 分钟）**、`pnpm typecheck`（5 个 TS 工程）与 `pnpm build` 全绿（web 产物 `index-CgWs9RWM.js`），另在 8899 运行的真实 Ark 服务上对三类动作完成只读/低耗冒烟，均返回 `engine:"model"` 且配额扣减正确。运行时 AI 全部代码（20 个文件）与本文档更新**截至记录时仍在工作树未提交**（用户选择先本地试用再决定提交方式）；详见 [§3.4.8](#348-2026-12-26-真实-model-brain-接通修复与运行时-ai-assist-切片)。
+
 ---
 
 ## 1. 完成定义（Definition of Done）
@@ -1069,6 +1071,59 @@ Agent 事件标题、固定 brain 消息、Run 状态、编排模式、评审结
 
 > **同日提交后补记（2026-12-26 晚，最终状态）**：应用户明确指示，全部代码、测试与设计文档（`01`–`08` 及本交付记录）已在本地特性分支 `xifengdai/docs-website-architecture-design` 完成一次完整 `git commit`（提交前复跑 build/typecheck/Vitest 238/238 与密钥/日志/暂存卫生扫描，均通过；Playwright 最终数字为同日早些时候的 33/33）；随后按用户要求把面向笔试回收的简要提交说明移出 Git 跟踪——该文件仅保留在本地工作区供粘贴使用，并已加入 `.gitignore`，不随仓库分发，相关调整一并 amend 进同一个未推送的本地提交。该提交仅存于本机，仓库未配置任何 remote、分支无 upstream，**未 `git push`**；创建/推送公开 GitHub、部署 Online Demo、飞书提交或更新仍属冻结的外发动作，需另行明确批准。
 
+#### 3.4.8 2026-12-26 真实 Model Brain 接通修复与运行时 AI Assist 切片
+
+**A. Provider/Brain「预设消息」问题的根因与修复（提交 `abfac71`）**
+
+用户在 `apps/server/.env` 配置真实 Ark Key 后，Agent 对话仍显示固定降级文案。排查确认是三层独立原因叠加：
+
+1. 演示用 8899 后台进程以 `MULTI_AGENT_MODE=deterministic ARK_API_KEY=` 显式环境变量启动；自实现 dotenv 只在 `process.env[key] === undefined` 时注入，空字符串同样视为已定义，导致 `.env` 的 `auto` 模式与 Key 被压制。重启时改用 `env -u ARK_API_KEY ...` 且不显式设置 `MULTI_AGENT_MODE`，由 `.env` 注入。
+2. 设置页保存的浏览器端 Key（`localStorage['atomkit.byok.testKey']`，12 小时 TTL）只被 `POST /api/provider/test` 连通测试使用；Web 创建项目与发消息均不携带 `providerOverride`，服务端 Run 路径实际只认全局环境变量 Key（服务端 BYOK 凭证存储已实现但未接 Web Run）。
+3. `ark-code-latest` 为推理模型：隐藏 reasoning token 计入 `max_tokens`，Emma/Bob 的 360 上限调用出现 HTTP 200、`finish_reason:"length"`、`message.content=""`，而 NegotiationBrain 首次失败即永久关闭该 Run 的远程 Brain 并降级。直接探测确认唯一稳定有效的开关是请求体 `thinking: { type: "disabled" }`（`reasoning_effort:"low"`、`enable_thinking:false` 均被该端点忽略）；同时把 Brain 首次调用下限提高到 1200 tokens、空内容时以 2400 tokens 重试一次，并将 Provider 测试探针从 8 提到 64 tokens。
+
+修复后用真实 Key 跑通一个极简番茄钟需求的完整 Team Run：`orchestrationMode=multi-agent-real`、Provider 来源 `env`、prompt/completion/total tokens 分别为 4083/3492/7575，10 条 Agent 消息全部为模型真实产出（Mike 开场、Emma 范围提案、Bob 架构批评、两轮修订、Alex AppSpec 候选叙述、Validator 工具调用与共识），无降级系统消息。注意模型只负责**协商文案**：落库 AppSpec 仍由确定性生成器/模板与 Zod 语义校验产生（该 Run 为确定性 Task 实体：title/status/priority/dueDate/description），本次未做「模型直接生成/改写 AppSpec」管线。
+
+**B. 运行时 AI Assist：范围内的产品决策**
+
+用户在三个候选方向（运行时 AI 动作 / 模型生成 AppSpec 管线 / 前端 BYOK 接 Run）中只批准第一项，因此本切片严格限定为「给生成应用加可选 AI 动作」，不扩张到 AppSpec 生成与 BYOK 接线。能力包括：
+
+- **记录摘要（summarize）**：每个实体最多派生 1 个，来源优先 `textarea`，其次字段名/标签命中「备注/描述/内容/简介/反馈/notes/description/content/message…」的 text 字段；若存在另一个 textarea，则摘要可「采用」写入该目标字段，否则仅展示/复制。
+- **智能分类（classify）**：对 options 为 2–8 个的 select 字段，按 textarea → 长文本关键词 text → 任意 text 的优先级选择来源字段；分类按钮挂在目标 select 旁，但请求携带 `sourceField` 跨字段读取表单中的正文。
+- **应用内助手（assistant）**：独立运行时（`/preview/:id`、`/p/:slug`）右下角 Portal 悬浮抽屉，读取 AppSpec 第一个实体至多 20 条记录（公开端点 10 条）作为上下文，系统提示限定只能依据给定 Spec/记录回答、不得编造写删/发布动作；助手不执行任何数据修改。
+
+**C. 契约、授权与配额**
+
+- 共享层 `packages/shared/src/runtime-ai.ts` 是唯一的动作派生/匹配权威：`resolveRuntimeAiConfig(spec)` 返回 `{enabled, assistant, actions[]}`，稳定 id 为 `${entity}.${kind}.${sourceField}`（classify 追加 `.${targetField}`）；`AppSpec.ai?: { enabled?: boolean; assistant?: boolean }` 为可选 Zod 字段，旧 Spec 与无该字段的五套模板默认全开，`{ai:{enabled:false}}` 时路由返回 403 `ai_disabled`。
+- 服务端路由 `apps/server/src/routes/ai-routes.ts`：
+  - `GET /api/projects/:projectId/ai/status` → 配置、派生动作、`engine: 'model'|'local'`、模型名与配额上限（不返回任何 Key）；
+  - `POST /api/projects/:projectId/ai/actions`；
+  - `POST /api/public/sites/:slug/ai/actions`（仅读取已发布 `PublishedSite → AppVersion.specJson`，未发布/缺版本 404）。
+- 入站 body 用 Zod 白名单解析（`action` 三枚举、字段坐标长度上限、`record` ≤40 键、`records` ≤20/公开 10、文本 ≤4000/公开 2000、问题 ≤1000），客户端传入的 `apiKey/baseUrl/providerOverride` 被 strip，端点只使用服务端全局 Provider；summarize/classify 的实体与字段坐标必须命中派生动作，否则 400 `ai_action_not_allowed`（details 回带允许的动作 id 列表）；助手空白问题返回 400 `ai_question_required`。
+- 配额 `apps/server/src/services/ai-quota-service.ts` 为**单进程内存固定窗口**（文件注释明确重启重置、非分布式）：项目每项目每日 200 次请求 + 120,000 tokens（执行前检查 token 余量、执行后按 usage 记账）；公开路由每站点每日 100 次、每 IP 每小时 20 次；超限返回 429 `ai_quota_exceeded` 与 `Retry-After`，`details.scope` 区分 `project/project-tokens/public-site/public-ip`。IP 经 `sha256(进程随机盐 + ip)` 哈希，AI 配额层不保存原始 IP。对应环境变量：`AI_PROJECT_DAILY_REQUESTS`、`AI_PROJECT_DAILY_TOKENS`、`AI_PUBLIC_SITE_DAILY_REQUESTS`、`AI_PUBLIC_IP_HOURLY_REQUESTS`。
+- 执行层 `apps/server/src/services/runtime-ai-service.ts` 提供完整确定性本地实现（抽取式中文摘要、子串+字符重叠分类、模板式记录助手），测试环境与无 Key 时功能不中断；远程调用复用 `callChatCompletion`（20s 超时、500 maxTokens、`disableReasoning:true`，classify 用 `responseJson` 且模型返回值必须属于该 select options，否则回退本地），**任何远程错误都被捕获并降级为 `engine:'local'` 结果，不向运行时抛 5xx**；记录上下文先经 `sanitizeRecords` 做条数/键数/单值 300 字/单条 JSON 2000 字符裁剪。
+
+**D. 前端接线与 i18n**
+
+- `apps/web/src/lib/runtime-ai.ts` 是 Web 侧的轻量镜像派生层（Web 工程不依赖 `@atomkit/shared`，沿用其自有归一化 `lib/types`；文件头注释要求与 shared 规则保持同步），并按 DataScope 分派 project/public 端点，template 预览不支持。
+- `apps/web/src/runtime/AiControls.tsx`（300 行）：`AiFieldAssist` 在 `RecordForm` 与 `RecordEditorModal` 的每个字段下按 `findFieldAiAction` 条件渲染，接收整个表单 `values` 以支持 classify 跨字段读源；结果卡展示建议、引擎标（AI 模型/本地引擎/低置信度）、采用/复制（含非安全上下文 `execCommand` 兜底）/重新生成与 429 友好文案；采用只调用既有 `setValues` 不可变更新，不新增写库通道。`AiAssistantDrawer` 用 `createPortal` 挂到 `document.body`，避免 Studio/容器 `backdrop-filter` 包含块与 z-index 裁剪（沿用此前 Modal Portal 修复的教训），`embedded` 或 template/无端点作用域返回 null。
+- 新增 15 条运行时英文词典到 `apps/web/src/i18n/en-runtime.ts`（AI 摘要/复制/已复制/发送/关闭等复用既有键），i18n 完整性测试 11/11 通过；样式以 `.rt-ai*` 追加到 `runtime.css`，复用 runtime 主题变量并含 640px 移动端适配。
+
+**E. 测试与独立复核证据**
+
+- 新增单元/集成测试 31 条：`packages/shared/src/runtime-ai.test.ts` 8 条（派生/去重/稳定 id/关闭策略/旧 Spec 默认）、`ai-quota-service.test.ts` 6 条（窗口耗尽、Retry-After、token 预算、IP 哈希不可逆与盐隔离）、`runtime-ai-service.test.ts` 10 条（裁剪、消息构造、本地摘要/分类/助手、注入假模型的远程成功/越界选项/异常降级）、`apps/server/test/ai-routes.test.ts` 7 条（app.inject + 真实 Prisma：status、三动作、白名单 400、`ai_disabled` 403、项目 429、公开路由 404/200/IP 429、伪造 Key 字段被忽略、Zod 400）。
+- 主会话在子代理实现后独立复跑（非仅采信实现报告）：`pnpm typecheck` 五个 TS 工程退出 0；`pnpm exec vitest run --config vitest.config.ts` **276/276 通过，26 个文件，8.23s**；`E2E_PORT=8901 pnpm exec playwright test` **35/35 通过，12 个 spec，1.2m**，其中新增 `e2e/runtime-ai.spec.ts` 2 条：① `/preview/:id`（Loop 反馈板）填写中文反馈 → 跨字段智能分类断言命中「网站」→ 采用后 select 值持久到表单 → 摘要卡非空 → 经原必填校验保存成功 → 助手抽屉回答「共找到 N 条记录」且包含本次记录唯一后缀；② API 发布后 `/p/:slug` 访客可分类（命中「服务」）并看到助手入口。E2E 服务由 `e2e/support/start-server.sh` 强制 deterministic + 空 Key，因此全部走本地引擎，不依赖付费网络。
+- `pnpm build` 成功，最终 Web 产物 `apps/web/dist/assets/index-CgWs9RWM.js`（560,229 B）与 `index-HCoxlFTx.css`（110,289 B）；8899 生产式进程已用新构建重启（后台任务 `bea9u1hki`，数据库仍为 `/tmp/atomkit-local.db`，`/api/health` 200）。
+- 真实模型冒烟（8899 + `.env` 全局 Ark Key，低耗三次调用，不打印 Key）：对本地库中已有的番茄钟项目调用 status 返回 `engine:"model"` 与 3 个派生动作；summarize 返回忠实中文摘要（131 total tokens，`remainingRequests:199`）；classify 对「任务已经全部完成并提交验收」返回 options 内合法值「已完成」（239 tokens）；assistant 基于 Spec 与两条记录正确概括应用用途与记录状态（约数百 tokens）。
+- 卫生扫描：新增生产文件无 `console.log`；无 Key 形态字符串；`docs/atoms-demo-design/09-exam-submission-brief.md` 仍被 `.gitignore` 忽略；`test-results/`、`playwright-report/`、`dist/`、`*.db`、`.env` 均未暂存。
+
+**F. 已知限制（诚实边界）**
+
+1. 配额为单进程内存固定窗口，重启清零，多实例/分布式部署需换 Redis/DB 实现；通用全局限流在本地演示启动中放宽到 `RATE_LIMIT_MAX=10000`，公开 `/p` AI 端点的实际盗刷防护主要依赖上述 IP/站点 AI 配额与输入裁剪。
+2. 无注册登录：项目态 AI 端点与其他项目 API 一样凭不可枚举 Project ID 访问，不是租户鉴权边界；公网 Quick Tunnel 仍按用户此前选择保持运行（cloudflared 进程未停止），其域名属于基础设施敏感信息，不写入本文档与提交。
+3. 助手只取第一个实体、不支持跨实体 join/聚合，也不执行写操作；摘要/分类仅覆盖确定性规则识别出的字段形态，其他字段不显示 AI 入口（刻意的白名单而非任意字段调用）。
+4. 远程模型失败、超时或返回越界分类值时静默降级本地引擎，前端仅显示引擎标记，不暴露 Provider 错误细节；模型仍不生成/改写 AppSpec，浏览器 BYOK 仍未接入 Run。
+5. 运行时 AI 切片代码与本节文档在记录时**尚未 commit**（用户选择先在本地 8899/隧道体验后再决定提交方式）；`abfac71` 的 Brain 修复已提交但同样未 push，仓库仍无 remote。
+
 ### 3.5 手工验收清单
 
 部署后必须由人真实点一遍：
@@ -1542,7 +1597,7 @@ real/auto 时可运行真实模型 Brain 与 AI 摘要；无 Key、故障或测�
 ### 8.4 当前完成程度
 
 ```text
-本地已完成并经自动化验证（2026-12-26 最新：`pnpm typecheck`（含 server 测试 tsconfig 与 E2E TS）、**238/238 Vitest（21 个测试文件）**、`pnpm build`、**全量 33/33 Playwright/Chrome（11 个 spec，约 53–72s，视运行前是否自动重建，production topology 指向 8899 生产式 Server）**；同日先后完成移动端/无障碍优化、聊天历史/进度询问/live Run 查看状态/终态事件流/失效深链恢复修复、三轮复审后的意图精度/Run 轮询韧性/状态常量复用/脱敏边界收尾、首页标题碎片修复与全站排版裁切审计、全局中英文切换与 Starred 筛选修复、模板直达预览/手动 Automations 真实调度执行/多工作区（新增 6 个 Vitest 文件 +57 条、2 个 Playwright spec +6 条），以及收尾的 Dashboard 顶部工作区条移除与 rail Modal Portal 修复（用例数不变，迁移工作区 E2E 入口后全量复跑通过），详见 §3.4.1–§3.4.6）：
+本地已完成并经自动化验证（2026-12-26 最新：`pnpm typecheck`（含 server 测试 tsconfig 与 E2E TS，共 5 个 TS 工程）、**276/276 Vitest（26 个测试文件）**、`pnpm build`（Web 产物 `index-CgWs9RWM.js`）、**全量 35/35 Playwright/Chrome（12 个 spec，约 1.2 分钟，视运行前是否自动重建，production topology 指向 8899 生产式 Server）**；同日先后完成移动端/无障碍优化、聊天历史/进度询问/live Run 查看状态/终态事件流/失效深链恢复修复、三轮复审后的意图精度/Run 轮询韧性/状态常量复用/脱敏边界收尾、首页标题碎片修复与全站排版裁切审计、全局中英文切换与 Starred 筛选修复、模板直达预览/手动 Automations 真实调度执行/多工作区、Dashboard 顶部工作区条移除与 rail Modal Portal 修复、全站中文化扫尾，以及晚间的真实 Ark Model Brain 接通修复（commit `abfac71`）与运行时 AI Assist 切片（+31 条 Vitest、+2 条 Playwright，工作树待提交），详见 §3.4.1–§3.4.8）：
 - 无注册 `/dashboard`、App Shell、示例 Prompt、模板选择和项目创建
 - Provider Registry、Ark Agent Plan 默认预设、OpenAI-compatible/Deterministic Provider 与 `/api/provider/status`；BYOK 原始 Key 仅走项目作用域 TTL 内存凭证交接，Queue 入队即校验 Provider 安全边界，错误/日志/嵌套 details/响应统一脱敏（含全部 Cookie 键值对与请求 URL 敏感 query），Base URL 拒绝 userinfo/query/fragment 凭证，生产默认关闭 Loopback Origin，Provider Fetch 禁止 Redirect  pivot，自定义 Origin 不继承服务端 Key
 - 后端持久化多 Agent 协商：AgentMessage/Proposal/Critique/Decision/Interaction/Queue 与 SSE/REST 恢复；Team-off Solo 快速路径保留独立 `single-agent` 身份
@@ -1553,15 +1608,16 @@ real/auto 时可运行真实模型 Brain 与 AI 摘要；无 Key、故障或测�
 - `/chat/:projectId?block=Editor|Preview|History|Data` 兼容路由、Code 只读工件工作区、History Drawer、Publish Popover
 - Publish/Update/Unpublish、公开 `/p/:slug`、公开 CRUD、Discover 和 Remix
 - Dockerfile/Compose、持久化 Volume、`/api/health` 与单服务同源托管配置；但当前工作区无 Docker CLI/daemon，镜像构建尚未实际验证
-- 238 个单元/API/前端辅助测试（21 个 Vitest 文件，含 85 个意图分类、18 个 Automation 计划推导、17 个 Automation 表单、12 个错误脱敏、8 个项目筛选/分页、6 个工作区 API、6 个 Automation API+真实执行/调度 CAS、6 个 workspace store、4 个模板预览存储、11 个 i18n 完整性和 4 个 Run 轮询策略用例）与 33 条 Playwright E2E 测试（11 个 spec：评审主流程、390px 响应式/无障碍、9 条排版/裁切、Starred 筛选、3 条中英文切换、3 条模板直达预览与 3 条工作区/Automations 真实执行全生命周期，详见 [§3.4.5](#345-2026-12-26-模板直达预览手动-automations-真实调度执行与多工作区)）；README 含本地运行、测试、环境变量、部署、安全边界和诚实完成度说明
+- 276 个单元/API/前端辅助测试（26 个 Vitest 文件，含 85 个意图分类、18 个 Automation 计划推导、17 个 Automation 表单、12 个错误脱敏、8 个项目筛选/分页、6 个工作区 API、6 个 Automation API+真实执行/调度 CAS、6 个 workspace store、4 个模板预览存储、11 个 i18n 完整性、4 个 Run 轮询策略，以及运行时 AI 的 8 条动作派生、6 条配额窗口/IP 哈希、10 条本地引擎/远程降级与 7 条路由授权/配额/公开端点集成用例）与 35 条 Playwright E2E 测试（12 个 spec：评审主流程、390px 响应式/无障碍、9 条排版/裁切、Starred 筛选、3 条中英文切换、3 条模板直达预览、3 条工作区/Automations 真实执行全生命周期与 2 条运行时 AI 预览/公开页用例，详见 [§3.4.5](#345-2026-12-26-模板直达预览手动-automations-真实调度执行与多工作区) 与 [§3.4.8](#348-2026-12-26-真实-model-brain-接通修复与运行时-ai-assist-切片)）；README 含本地运行、测试、环境变量、部署、安全边界和诚实完成度说明
 - 2026-12-26 完成首页标题碎片修复与全站排版/裁切审计：移除脆弱的 `::first-line` 渐变裁切契约，改显式 accent span + CJK 安全行距；修复 390px 下 Dashboard View all 与 Studio Working Process 两处真实裁切，并预防性加固生成应用 Runtime 与 404 标记排版
 - 2026-12-26 模板直达预览：`/templates/:templateId` 可直接浏览器访问/分享，无状态 `POST /api/templates/preview-spec` 生成 AppSpec，第三类 DataScope（template）+ 内存预览存储支撑同一个真实 Runtime 的导航与记录 CRUD，`使用此模板` 预填 Dashboard Composer
 - 2026-12-26 手动 Automations 全栈：截图契约的手动创建/编辑 Modal（任务、new/existing chat 单选卡与真实 Chat 下拉、Custom/Daily/间隔步进/时间/时区/通知、校验前禁用提交），`Automation/AutomationRun` 持久化，真实 run-now（202）与 `main.ts` 内调度器（`AUTOMATION_SCHEDULER_ENABLED/INTERVAL_MS`，到期 CAS 认领 + 提前推进 `nextRunAt` 防重复触发），new_chat 创建真实 Project+初始 Run，existing_chat 走编辑 Run 或持久化 Queue，AutomationRun 由真实 AgentRun 终态结算，历史深链进入 `/projects/:id?run=<agentRunId>`
 - 2026-12-26 多工作区：`Workspace` 模型与 `/api/workspaces` CRUD，AppShell chip + Dashboard 工作区条 + 720px 管理 Modal 支持创建/编辑/删除多个工作区并绑定 agentMode（system/solo/team）、model 与 Agent 子集；未绑定/未知/空 id 经 `resolveWorkspaceRuntime` 回退内置受保护的 `local` 与系统默认；选择经 `atomkit.workspaceId` 跨刷新持久化；删除工作区不级联其松散关联的 Project/Automation
 
 尚未完成、未验证或有意简化：
-- Public GitHub 仓库、Online Demo URL、公网无痕/手机冒烟和飞书最终提交：当前工作区没有 Git remote/托管目标/飞书写入授权；全部成果已于 2026-12-26 在本地特性分支 `xifengdai/docs-website-architecture-design` 完成一次完整 commit（198 文件，无 upstream），**尚未 push**，公开推送/建仓/部署/飞书仍等待明确批准
-- 真实 Ark Agent Plan 模型调用：未提供 Agent Plan 专属 Key，因此在线模型协商/AI 摘要未做真实上游验证；离线 Rule/Single-Agent 路径已验证
+- Public GitHub 仓库、Online Demo URL、公网无痕/手机冒烟和飞书最终提交：当前工作区没有 Git remote/托管目标/飞书写入授权；全部成果已在本地特性分支 `xifengdai/docs-website-architecture-design` 形成两个本地提交（`0d4f12a` 主交付 + `abfac71` 真实 Model Brain 修复，无 remote/upstream），**尚未 push**；运行时 AI Assist 切片（20 个文件）与文档更新仍在工作树待提交（用户选择先本地试用）；公开推送/建仓/部署/飞书仍等待明确批准
+- 真实 Ark Agent Plan 模型调用：已配置服务端 `ARK_API_KEY` 并在 8899 生产式服务上真实跑通完整 Team Run（`multi-agent-real`，零降级）及 AI 版本摘要/Brain 路径；Ark `ark-code-latest` 需要 `thinking:{type:'disabled'}` 才能稳定产出可见内容，已通过通用 `disableReasoning` 意图映射。**模型只生成协商文案**，初始与聊天迭代的 AppSpec 仍由确定性生成器/模板 + Zod 语义校验产生；浏览器 BYOK 仍未接入 Run（设置页 Key 仅用于连通测试）
+- 运行时 AI Assist：生成应用支持可选「AI 摘要 / 智能分类 / 应用内助手」（`AppSpec.ai` 可关，旧 Spec 默认开），全部经服务端代理、派生动作白名单与内存固定窗口配额（项目 200 次/日 + 120k tokens/日；公开每站点 100 次/日 + 每 IP 20 次/小时，IP 仅存加盐哈希），远程失败静默降级确定性本地引擎；配额重启重置、非分布式，公开 `/p` 端点无登录且 Quick Tunnel 仍按用户选择保持运行；助手只读第一个实体且不执行写操作；模板内嵌预览不显示 AI 入口
 - README/仓库尚未包含真实截图或 GIF；不要在提交材料中声称已有在线地址、截图或 Docker 镜像验证
 - 完整注册登录、多用户权限、协作、真实计费/Credits 和审计；匿名 Demo 数据池不是安全边界
 - 任意代码生成、在线编译、npm install、终端、容器构建和真实代码沙箱；Code 模式为从 AppSpec 派生的只读虚拟工件与导出
