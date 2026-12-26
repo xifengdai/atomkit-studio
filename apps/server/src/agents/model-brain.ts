@@ -16,6 +16,20 @@ export interface BrainTurnResult {
   usage?: ChatUsageDTO;
 }
 
+/**
+ * Reasoning models (for example Ark `ark-code-latest` over the Agent Plan
+ * endpoint) spend completion tokens on hidden reasoning before emitting
+ * visible content. Call-site caps as low as 320 tokens can therefore return
+ * `finish_reason: "length"` with empty message content, which would disable
+ * the model brain for the whole run. Brain turns are short prose, so enforce a
+ * generous floor and retry once with a larger budget on an unusable turn.
+ */
+const DEFAULT_BRAIN_MAX_TOKENS = 420;
+const MIN_BRAIN_MAX_TOKENS = 1200;
+const RETRY_BRAIN_MAX_TOKENS = 2400;
+const BRAIN_REQUEST_TIMEOUT_MS = 45_000;
+const MIN_USABLE_CONTENT_LENGTH = 12;
+
 export function modelBrainAvailable(provider: ResolvedProvider, mode: MultiAgentMode): boolean {
   return mode !== 'deterministic'
     && provider.kind !== 'deterministic'
@@ -31,11 +45,24 @@ function normalizeBrainContent(value: string): string {
     .trim();
 }
 
-export async function generateBrainTurn(provider: ResolvedProvider, input: BrainTurnInput): Promise<BrainTurnResult> {
-  if (!modelBrainAvailable(provider, 'real')) {
-    throw new Error('Model Brain is not available for the resolved provider.');
-  }
+function resolveFirstAttemptMaxTokens(requested: number | undefined): number {
+  return Math.max(requested ?? DEFAULT_BRAIN_MAX_TOKENS, MIN_BRAIN_MAX_TOKENS);
+}
 
+function readFinishReason(raw: unknown): string | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const choices = (raw as { choices?: unknown }).choices;
+  if (!Array.isArray(choices)) return undefined;
+  const first = choices[0] as { finish_reason?: unknown } | undefined;
+  return typeof first?.finish_reason === 'string' ? first.finish_reason : undefined;
+}
+
+interface BrainMessageBundle {
+  system: string;
+  user: string;
+}
+
+function buildBrainMessages(input: BrainTurnInput): BrainMessageBundle {
   const displayName = AGENT_DISPLAY_NAMES[input.role] ?? input.role;
   const system = [
     `You are ${displayName}, a specialized agent in AtomKit Studio's bounded product team.`,
@@ -52,17 +79,47 @@ export async function generateBrainTurn(provider: ResolvedProvider, input: Brain
     context: input.context ?? {},
   }, null, 2);
 
-  const response = await callChatCompletion(provider, {
-    messages: [
-      { role: 'system', content: system },
-      { role: 'user', content: user },
-    ],
-    temperature: 0.28,
-    maxTokens: input.maxTokens ?? 420,
-    timeoutMs: 25_000,
-  });
+  return { system, user };
+}
 
-  const content = normalizeBrainContent(response.content);
-  if (content.length < 12) throw new Error('Model Brain returned an empty or unusable agent turn.');
+export async function generateBrainTurn(provider: ResolvedProvider, input: BrainTurnInput): Promise<BrainTurnResult> {
+  if (!modelBrainAvailable(provider, 'real')) {
+    throw new Error('Model Brain is not available for the resolved provider.');
+  }
+
+  const { system, user } = buildBrainMessages(input);
+  const messages = [
+    { role: 'system' as const, content: system },
+    { role: 'user' as const, content: user },
+  ];
+
+  let response = await callChatCompletion(provider, {
+    messages,
+    temperature: 0.28,
+    maxTokens: resolveFirstAttemptMaxTokens(input.maxTokens),
+    timeoutMs: BRAIN_REQUEST_TIMEOUT_MS,
+    disableReasoning: true,
+  });
+  let content = normalizeBrainContent(response.content);
+
+  // One bounded recovery for reasoning-model budget exhaustion or a degenerate
+  // short turn. The retry uses a larger cap; any second failure disables the
+  // brain and the persistent rule-agent protocol takes over.
+  if (content.length < MIN_USABLE_CONTENT_LENGTH) {
+    response = await callChatCompletion(provider, {
+      messages,
+      temperature: 0.28,
+      maxTokens: RETRY_BRAIN_MAX_TOKENS,
+      timeoutMs: BRAIN_REQUEST_TIMEOUT_MS,
+      disableReasoning: true,
+    });
+    content = normalizeBrainContent(response.content);
+  }
+
+  if (content.length < MIN_USABLE_CONTENT_LENGTH) {
+    const finishReason = readFinishReason(response.raw) ?? 'unknown';
+    throw new Error(`Model Brain returned an empty or unusable agent turn (finish_reason=${finishReason}).`);
+  }
+
   return { content, model: response.model, usage: response.usage };
 }

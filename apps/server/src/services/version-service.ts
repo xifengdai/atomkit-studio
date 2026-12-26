@@ -153,8 +153,9 @@ export async function generateAiSummaryForVersion(
           content: `Version: ${row.label}\nTitle: ${row.title ?? ''}\nDeterministic summary: ${row.description ?? ''}\nDiff JSON: ${JSON.stringify(changeSummary).slice(0, 12000)}`,
         },
       ],
-      maxTokens: 420,
+      maxTokens: 700,
       temperature: 0.15,
+      disableReasoning: true,
     });
     const updated = await prisma.appVersion.update({
       where: { id: row.id },

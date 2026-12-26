@@ -1,6 +1,12 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { env } from '../env.js';
-import { providerStatus, resolveRunProvider, toPersistedProviderOverride } from './provider-service.js';
+import {
+  callChatCompletion,
+  providerStatus,
+  resolveRunProvider,
+  toPersistedProviderOverride,
+  type ResolvedProvider,
+} from './provider-service.js';
 
 const originalEnv = { ...env };
 
@@ -123,5 +129,86 @@ describe('resolveRunProvider credential scope', () => {
 
     expect(() => resolveRunProvider({ baseUrl: 'http://127.0.0.1:9/v1' }))
       .toThrow('Loopback provider base URLs are disabled');
+  });
+});
+
+describe('callChatCompletion reasoning control mapping', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function arkProvider(overrides: Partial<ResolvedProvider> = {}): ResolvedProvider {
+    return {
+      id: 'ark-agent-plan',
+      kind: 'ark-agent-plan',
+      protocol: 'openai',
+      label: 'Volcengine Ark · Agent Plan',
+      baseUrl: 'https://ark.cn-beijing.volces.com/api/plan/v3',
+      model: 'ark-code-latest',
+      apiKey: 'ark-test-secret',
+      source: 'env',
+      capabilities: { chat: true, structuredJson: true, toolCalling: true, usage: true },
+      ...overrides,
+    };
+  }
+
+  function stubJsonFetch(): ReturnType<typeof vi.fn<typeof fetch>> {
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(
+      JSON.stringify({
+        choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }],
+        model: 'ark-code-latest',
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    ));
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  it('maps disableReasoning to the Ark thinking-disabled request field', async () => {
+    const fetchMock = stubJsonFetch();
+
+    await callChatCompletion(arkProvider(), {
+      messages: [{ role: 'user', content: 'Reply with ok' }],
+      maxTokens: 64,
+      disableReasoning: true,
+    });
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(String(url)).toContain('/chat/completions');
+    const body = JSON.parse(String(init?.body));
+    expect(body.thinking).toEqual({ type: 'disabled' });
+  });
+
+  it('does not send vendor thinking fields to a non-Ark OpenAI-compatible provider', async () => {
+    const fetchMock = stubJsonFetch();
+
+    await callChatCompletion(arkProvider({
+      kind: 'openai-compatible',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-test',
+    }), {
+      messages: [{ role: 'user', content: 'Reply with ok' }],
+      maxTokens: 64,
+      disableReasoning: true,
+    });
+
+    const [, init] = fetchMock.mock.calls[0]!;
+    const body = JSON.parse(String(init?.body));
+    expect(body.thinking).toBeUndefined();
+  });
+
+  it('omits the thinking switch by default even for Ark', async () => {
+    const fetchMock = stubJsonFetch();
+
+    await callChatCompletion(arkProvider(), {
+      messages: [{ role: 'user', content: 'Reply with ok' }],
+      maxTokens: 64,
+    });
+
+    const [, init] = fetchMock.mock.calls[0]!;
+    const body = JSON.parse(String(init?.body));
+    expect(body.thinking).toBeUndefined();
   });
 });

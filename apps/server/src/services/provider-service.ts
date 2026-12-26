@@ -272,6 +272,27 @@ function joinUrl(baseUrl: string, path: string): string {
   return `${baseUrl.replace(/\/$/, '')}${path}`;
 }
 
+/**
+ * Map the generic "skip hidden reasoning" intent to provider-specific fields.
+ * Ark Agent Plan's `ark-code-latest` spends `max_tokens` on hidden reasoning,
+ * which can leave `choices[0].message.content` empty; the Plan endpoint accepts
+ * the Ark-style `thinking` switch. Other OpenAI-compatible providers receive
+ * no vendor-specific field.
+ */
+function reasoningControlFields(provider: ResolvedProvider, request: ChatRequestDTO): Record<string, unknown> {
+  if (!request.disableReasoning) return {};
+  let hostname = '';
+  try {
+    hostname = new URL(provider.baseUrl).hostname.toLowerCase();
+  } catch {
+    hostname = '';
+  }
+  const isArk = provider.kind === 'ark-agent-plan'
+    || hostname === 'ark.cn-beijing.volces.com'
+    || hostname.endsWith('.volces.com');
+  return isArk ? { thinking: { type: 'disabled' } } : {};
+}
+
 export async function callChatCompletion(provider: ResolvedProvider, request: ChatRequestDTO): Promise<ChatResponseDTO> {
   if (provider.protocol !== 'openai') {
     throw AppError.badRequest('provider_protocol_unsupported', 'This demo slice implements the OpenAI-compatible chat completions protocol.');
@@ -298,6 +319,7 @@ export async function callChatCompletion(provider: ResolvedProvider, request: Ch
             temperature: request.temperature ?? 0.2,
             max_tokens: request.maxTokens ?? 900,
             ...(request.responseJson ? { response_format: { type: 'json_object' } } : {}),
+            ...reasoningControlFields(provider, request),
           }),
           signal: controller.signal,
           // Base URLs are validated; do not let an allowed provider response
@@ -367,9 +389,10 @@ export async function testProviderConnection(input: ProviderTestRequest): Promis
   }
   const response = await callChatCompletion(provider, {
     messages: [{ role: 'user', content: 'Reply with the single word: ok' }],
-    maxTokens: 8,
+    maxTokens: 64,
     temperature: 0,
     timeoutMs: 12000,
+    disableReasoning: true,
   });
   return {
     ok: true,

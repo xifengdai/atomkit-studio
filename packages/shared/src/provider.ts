@@ -79,6 +79,12 @@ export interface ChatRequestDTO {
   maxTokens?: number;
   responseJson?: boolean;
   timeoutMs?: number;
+  /**
+   * Caller asks the provider to skip hidden reasoning tokens for bounded prose
+   * turns. Providers that do not support such a switch ignore the intent;
+   * the server maps it to provider-specific request fields where known.
+   */
+  disableReasoning?: boolean;
 }
 
 export interface ChatUsageDTO {
