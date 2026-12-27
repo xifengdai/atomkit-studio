@@ -3,8 +3,11 @@ import type {
   AgentEvent,
   AgentMessage,
   AgentProposal,
+  AgentSkillsPayload,
   AppSpec,
   Automation,
+  CodeArtifactInfo,
+  ProjectArtifact,
   AutomationRunRecord,
   AutomationUpsertInput,
   CreatedMessageResponse,
@@ -21,6 +24,7 @@ import type {
   ProviderTestResult,
   PublishCheckReport,
   PublishInfo,
+  PublicSitePayload,
   PublishRequest,
   QueueItem,
   RecordItem,
@@ -149,6 +153,7 @@ function normalizePublishInfo(data: unknown): PublishInfo | null {
 export const api = {
   providerStatus: (): Promise<ProviderStatus> => request<ProviderStatus>('/provider/status'),
   providerPresets: (): Promise<ProviderPreset[]> => request<ProviderPreset[]>('/provider/presets'),
+  getAgentSkills: (): Promise<AgentSkillsPayload> => request<AgentSkillsPayload>('/agent-skills'),
   testProvider: (body: ProviderTestRequest): Promise<ProviderTestResult> =>
     request<ProviderTestResult>('/provider/test', { method: 'POST', body: jsonBody(body) }),
 
@@ -213,6 +218,8 @@ export const api = {
     request(`/projects/${projectId}/files/content`, {}, { path }),
   exportProjectUrl: (projectId: string, format: 'json' | 'zip' = 'json'): string =>
     buildUrl(`/projects/${projectId}/export`, { format }),
+  exportProject: (projectId: string): Promise<{ files: Record<string, string>; artifactKind?: string; spec?: AppSpec }> =>
+    request(`/projects/${projectId}/export`, {}, { format: 'json' }),
 
   publishCheck: (projectId: string): Promise<PublishCheckReport> =>
     request<PublishCheckReport>(`/projects/${projectId}/publish/check`),
@@ -244,8 +251,10 @@ export const api = {
   runPublicAiAction: (slug: string, body: import('./runtime-ai').AiActionBody): Promise<import('./runtime-ai').AiResult> =>
     request(`/public/sites/${slug}/ai/actions`, { method: 'POST', body: jsonBody(body) }),
 
-  getPublicSite: (slug: string): Promise<{ site?: PublishInfo; spec: AppSpec; publishedVersionId?: string } | AppSpec> =>
+  getPublicSite: (slug: string): Promise<PublicSitePayload | AppSpec> =>
     request(`/public/sites/${slug}`),
+  getProjectArtifact: (projectId: string): Promise<ProjectArtifact> =>
+    request<ProjectArtifact>(`/projects/${projectId}/artifact`),
   listPublicRecords: (slug: string, entity: string, query?: QueryParams): Promise<RecordItem[] | RecordListResponse> =>
     request<RecordItem[] | RecordListResponse>(`/public/sites/${slug}/data/${entity}`, {}, query),
   createPublicRecord: (slug: string, entity: string, body: Record<string, unknown>): Promise<RecordItem> =>

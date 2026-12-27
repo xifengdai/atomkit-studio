@@ -33,6 +33,7 @@ export function ProjectsPage() {
   const t = useT();
   const [renameTarget, setRenameTarget] = useState<Project | null>(null);
   const [renameValue, setRenameValue] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<Project | null>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
 
   const projects = useMemo(() => projectsQuery.data ?? [], [projectsQuery.data]);
@@ -52,12 +53,17 @@ export function ProjectsPage() {
     }
   }
 
-  async function handleDelete(project: Project): Promise<void> {
+  function requestDelete(project: Project): void {
     setMenuFor(null);
-    if (!window.confirm(t('确定删除 “{name}” 吗？该操作会删除本地 Demo 数据库中的项目记录。', { name: project.name }))) return;
+    setDeleteTarget(project);
+  }
+
+  async function confirmDelete(): Promise<void> {
+    if (!deleteTarget) return;
     try {
-      await deleteProject.mutateAsync(project.id);
+      await deleteProject.mutateAsync(deleteTarget.id);
       toast.success(t('项目已删除'));
+      setDeleteTarget(null);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t('删除失败'));
     }
@@ -126,7 +132,7 @@ export function ProjectsPage() {
                         <button type="button" role="menuitem" onClick={() => void handleCopyLink(project)}><Copy size={15} /> {t('复制 Studio 链接')}</button>
                         <button type="button" role="menuitem" onClick={() => { setRenameTarget(project); setRenameValue(project.name); setMenuFor(null); }}><Pencil size={15} /> {t('重命名')}</button>
                         <button type="button" role="menuitem" onClick={() => void toggleStar(project)}><Star size={15} /> {project.starred ? t('取消星标') : t('加星标')}</button>
-                        <button type="button" role="menuitem" className="danger" onClick={() => void handleDelete(project)}><Trash2 size={15} /> {t('删除')}</button>
+                        <button type="button" role="menuitem" className="danger" onClick={() => requestDelete(project)}><Trash2 size={15} /> {t('删除')}</button>
                       </div>
                     )}
                   </div>
@@ -138,12 +144,34 @@ export function ProjectsPage() {
                   </button>
                   <span>{t('更新于 {time}', { time: formatRelativeTime(project.updatedAt) })}</span>
                   {project.publish?.slug && <Link className="live-link" to={`/p/${project.publish.slug}`}>{t('线上')} /p/{project.publish.slug}</Link>}
+                  <button
+                    type="button"
+                    className="project-card-delete"
+                    onClick={() => requestDelete(project)}
+                    aria-label={t('删除项目 {name}', { name: project.name })}
+                    title={t('删除项目')}
+                  >
+                    <Trash2 size={14} /> {t('删除')}
+                  </button>
                 </div>
               </div>
             </article>
           ))}
         </div>
       </StateView>
+
+      <Modal open={Boolean(deleteTarget)} title={t('删除项目')} onClose={() => setDeleteTarget(null)} footer={
+        <>
+          <button type="button" className="btn btn-secondary" onClick={() => setDeleteTarget(null)}>{t('取消')}</button>
+          <button type="button" className="btn btn-danger" data-testid="confirm-delete-project" disabled={deleteProject.isPending} onClick={() => void confirmDelete()}>
+            <Trash2 size={15} /> {deleteProject.isPending ? t('删除中…') : t('确认删除')}
+          </button>
+        </>
+      }>
+        <p className="confirm-delete-text">
+          {t('确定删除项目 “{name}” 吗？其版本、记录与公开链接将一并删除，且不可恢复。', { name: deleteTarget?.name ?? '' })}
+        </p>
+      </Modal>
 
       <Modal open={Boolean(renameTarget)} title={t('重命名项目')} onClose={() => setRenameTarget(null)} footer={
         <>

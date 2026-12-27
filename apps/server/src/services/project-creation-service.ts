@@ -61,6 +61,7 @@ export async function createProjectWithInitialRun(
       name: spec.name,
       prompt: input.prompt,
       templateId: spec.templateId ?? input.templateId ?? null,
+      templateSelected: Boolean(input.templateId?.trim()),
       teamMode,
       inputMode: input.inputMode ?? 'build',
       workingSpecJson: JSON.stringify(spec),

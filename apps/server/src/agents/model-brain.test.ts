@@ -86,6 +86,22 @@ describe('generateBrainTurn reasoning-model token budget', () => {
     expect(mockedCallChatCompletion).toHaveBeenCalledTimes(2);
   });
 
+  it('injects the role pre-mounted skills into the system prompt', async () => {
+    mockedCallChatCompletion.mockResolvedValueOnce({
+      content: '这是一段足够长的前端实现说明，包含已验证的技能指导。',
+      model: 'ark-code-latest',
+      usage: { promptTokens: 10, completionTokens: 20, totalTokens: 30 },
+    });
+
+    await generateBrainTurn(provider, { ...baseInput, role: 'alex', stage: 'single-agent-build' });
+
+    const request = mockedCallChatCompletion.mock.calls[0]?.[1];
+    const system = String(request?.messages[0]?.content ?? '');
+    expect(system).toContain('Pre-mounted Agent Skills');
+    expect(system).toContain('Mounted skill: frontend-design');
+    expect(system).toContain('Mounted skill: theme-factory');
+  });
+
   it('does not call the remote provider when no API key is configured', async () => {
     const keylessProvider: ResolvedProvider = { ...provider, apiKey: undefined, source: 'fallback' };
 

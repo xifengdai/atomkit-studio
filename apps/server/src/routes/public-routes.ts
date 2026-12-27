@@ -3,7 +3,9 @@ import { ok, type AppSpec } from '@atomkit/shared';
 import { prisma } from '../db.js';
 import { AppError } from '../app-error.js';
 import { createRecord, deleteRecord, getEntity, listRecords, updateRecord } from '../services/record-service.js';
-import { createVersion } from '../services/version-service.js';
+import { createVersion, parseCodeFiles, type CreateCodeArtifactInput } from '../services/version-service.js';
+import { resolveBuiltCodeFile } from '../services/code-sandbox-service.js';
+import { applySandboxHeaders } from './artifact-routes.js';
 
 async function loadPublishedContext(slug: string) {
   const site = await prisma.publishedSite.findUnique({ where: { slug } });
@@ -49,7 +51,33 @@ export async function publicRoutes(app: FastifyInstance): Promise<void> {
     const { slug } = request.params as { slug: string };
     const context = await loadPublishedContext(slug);
     await prisma.publishedSite.update({ where: { id: context.site.id }, data: { viewCount: { increment: 1 } } });
-    return ok({ site: publicSiteDTO(context.site), spec: context.spec, version: { id: context.version.id, versionNumber: context.version.versionNumber, label: context.version.label } });
+    const isCode = context.version.artifactKind === 'code';
+    return ok({
+      site: publicSiteDTO(context.site),
+      spec: context.spec,
+      version: { id: context.version.id, versionNumber: context.version.versionNumber, label: context.version.label },
+      artifactKind: isCode ? 'code' : 'appspec',
+      code: isCode
+        ? {
+            buildStatus: context.version.codeBuildStatus,
+            buildId: context.version.codeBuildId,
+            files: Object.keys(parseCodeFiles(context.version.codeFilesJson)).sort(),
+            previewUrl: `/api/public/sites/${encodeURIComponent(slug)}/code/index.html?v=${context.version.id}`,
+          }
+        : null,
+    });
+  });
+
+  app.get('/api/public/sites/:slug/code/*', async (request, reply) => {
+    const { slug, '*': wildcard } = request.params as { slug: string; '*': string };
+    const context = await loadPublishedContext(slug);
+    if (context.version.artifactKind !== 'code' || context.version.codeBuildStatus !== 'built') {
+      throw AppError.notFound('code_artifact_not_found', 'No generated code artifact is available.');
+    }
+    const file = await resolveBuiltCodeFile(context.version.codeBuildId, wildcard || 'index.html');
+    if (!file) throw AppError.notFound('code_file_not_found', 'Generated code file not found.');
+    applySandboxHeaders(reply, file.contentType);
+    return reply.send(file.content);
   });
 
   app.post('/api/public/sites/:slug/remix', async (request, reply) => {
@@ -69,12 +97,22 @@ export async function publicRoutes(app: FastifyInstance): Promise<void> {
         workingSpecJson: JSON.stringify(context.spec),
       },
     });
+    const sourceArtifact: CreateCodeArtifactInput | undefined = context.version.artifactKind === 'code'
+      ? {
+          kind: 'code',
+          files: parseCodeFiles(context.version.codeFilesJson),
+          buildStatus: context.version.codeBuildStatus === 'built' ? 'built' : 'failed',
+          buildLog: context.version.codeBuildLog,
+          buildId: context.version.codeBuildId,
+        }
+      : undefined;
     const version = await createVersion({
       projectId: project.id,
       spec: context.spec,
       source: 'remix',
       intent: `Remix of ${context.site.title} (${slug})`,
       creatorDisplayName: 'Reviewer',
+      ...(sourceArtifact ? { artifact: sourceArtifact } : {}),
     });
 
     const sourceRecords = shouldCopyData

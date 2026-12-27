@@ -53,6 +53,10 @@ export const enCore: Dictionary = {
   '设置': 'Settings',
   'AtomKit 首页': 'AtomKit Home',
   'Provider 状态': 'Provider status',
+  'Agent 技能挂载': 'Agent skill mounts',
+  '每个 Agent 在模型调用中预挂载对应技能指导；技能脚本不会在服务端执行。':
+    'Each agent has pre-mounted skill guidance injected into its model calls; skill scripts are never executed by the server.',
+  '未安装': 'Not installed',
   '检测中': 'checking',
 
   // Workspace switcher — display name of the protected built-in workspace

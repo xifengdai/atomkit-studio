@@ -21,6 +21,7 @@ import { useRecords } from '../lib/queries';
 import { useT } from '../i18n';
 import { useDataScope, useRuntimeNavigation } from './context';
 import { EntityTable, RecordForm } from './DataControls';
+import { Game2048Block } from './Game2048';
 
 const ICONS: Record<string, typeof Sparkles> = {
   sparkles: Sparkles,
@@ -120,11 +121,38 @@ function RuntimeLink({ link, spec, className, children }: RuntimeLinkProps) {
   const linkRecord = asRecord(link);
   const label = getString(linkRecord, 'label', t('了解更多'));
   const pageId = getString(linkRecord, 'pageId');
-  const href = getString(linkRecord, 'href');
+  let href = getString(linkRecord, 'href');
+  if (!href) {
+    const action = asRecord(linkRecord.action);
+    const actionType = getString(action, 'type');
+    const target = getString(action, 'target');
+    if (target && (actionType === 'anchor' || actionType === 'scroll' || actionType === 'scrollTo')) {
+      href = target.startsWith('#') ? target : `#${target}`;
+    }
+  }
   const classNameValue = className ?? 'runtime-button runtime-button-primary';
 
   if (pageId && spec.pages.some((page) => page.id === pageId)) {
     return <button type="button" className={classNameValue} onClick={() => navigate(pageId)}>{children ?? label}</button>;
+  }
+  if (href.startsWith('#') && href.length > 1) {
+    const anchorId = href.slice(1);
+    const targetExists = spec.pages.some((page) => page.blocks.some((block) => block.id === anchorId));
+    if (!targetExists) {
+      return <span className={classNameValue} aria-disabled="true">{children ?? label}</span>;
+    }
+    return (
+      <button
+        type="button"
+        className={classNameValue}
+        onClick={() => {
+          const target = document.getElementById(anchorId);
+          target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }}
+      >
+        {children ?? label}
+      </button>
+    );
   }
   if (href) {
     const external = /^https?:/i.test(href);
@@ -500,6 +528,12 @@ export function BlockRenderer({ block, spec }: { block: AppBlock; spec: AppSpec 
     case 'cta': return <CtaBlock block={block} spec={spec} />;
     case 'footer': return <FooterBlock block={block} spec={spec} />;
     case 'richText': return <RichTextBlock block={block} />;
+    case 'game2048':
+      return (
+        <BlockShell block={block} className="runtime-section runtime-game-section">
+          <Game2048Block block={block} />
+        </BlockShell>
+      );
     default:
       return (
         <BlockShell block={block} className="runtime-section runtime-unknown">

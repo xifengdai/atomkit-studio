@@ -33,6 +33,12 @@ export const enShell: Dictionary = {
   '更新收藏失败': 'Failed to update star',
   '确定删除 “{name}” 吗？该操作会删除本地 Demo 数据库中的项目记录。':
     'Delete “{name}”? This removes the project record from the local Demo database.',
+  '删除项目': 'Delete project',
+  '确认删除': 'Delete',
+  '删除中…': 'Deleting…',
+  '删除项目 {name}': 'Delete project {name}',
+  '确定删除项目 “{name}” 吗？其版本、记录与公开链接将一并删除，且不可恢复。':
+    'Delete project “{name}”? Its versions, records and published link will be removed permanently.',
   '项目已删除': 'Project deleted',
   '删除失败': 'Delete failed',
   '项目已重命名': 'Project renamed',

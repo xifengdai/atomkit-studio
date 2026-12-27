@@ -1,5 +1,5 @@
 import {
-  applyChatEdit,
+  generateInitialSpec,
   validateAppSpec,
   type AgentInteractionDTO,
   type AppSpec,
@@ -15,7 +15,22 @@ import { AppError } from '../app-error.js';
 import { appendEvent } from '../events/event-service.js';
 import { runToDTO } from '../serializers.js';
 import { createRunRecord, findActiveRun, getRunOrThrow, isStopRequested } from '../services/run-service.js';
-import { createVersion, generateAiSummaryForVersion } from '../services/version-service.js';
+import {
+  createVersion,
+  generateAiSummaryForVersion,
+  parseCodeFiles,
+  type CreateCodeArtifactInput,
+} from '../services/version-service.js';
+import {
+  buildGeneratedCode,
+  type CodeFileMap,
+  type SandboxBuildResult,
+} from '../services/code-sandbox-service.js';
+import {
+  verifyAppSpecPreview,
+  verifyCodePreview,
+  type PreviewVerification,
+} from '../services/preview-verification-service.js';
 import {
   claimNextQueueItem,
   enqueueItem,
@@ -33,6 +48,17 @@ import {
 } from '../services/provider-service.js';
 import { recordCritique, recordProposal, recordAgentMessage } from './agent-recorder.js';
 import { NegotiationBrain } from './negotiation-brain.js';
+import {
+  generateEditedAppSpec,
+  generateInitialAppSpec,
+  type AppSpecGenerationOutcome,
+} from './appspec-generator.js';
+import {
+  detectCodeRequest,
+  generateCodeFiles,
+  generateEditedCodeFiles,
+  type CodeGenerationOutcome,
+} from './code-generator.js';
 import { withProjectRunLock } from '../services/project-run-lock.js';
 import { redactProviderError } from '../services/error-redaction.js';
 
@@ -85,8 +111,13 @@ async function completeUnchangedEditRun(input: {
   runId: string;
   agent: 'mike' | 'alex';
   edit: EditResult;
+  artifactKind?: 'appspec' | 'code';
 }): Promise<void> {
-  const content = `${input.edit.reply} No AppSpec or immutable version was changed for this request.`;
+  const artifactKind = input.artifactKind ?? 'appspec';
+  const suffix = artifactKind === 'code'
+    ? ' No generated code files or immutable version were changed for this request.'
+    : ' No AppSpec or immutable version was changed for this request.';
+  const content = `${input.edit.reply}${suffix}`;
   await recordAgentMessage({
     runId: input.runId,
     fromAgent: input.agent,
@@ -94,21 +125,532 @@ async function completeUnchangedEditRun(input: {
     round: 0,
     topicKey: 'unchanged-edit',
     content,
-    payload: { changed: false, versionCreated: false, operations: input.edit.operations },
+    payload: { changed: false, versionCreated: false, operations: input.edit.operations, artifactKind },
   });
   await patchRun(input.runId, {
     status: 'succeeded',
     phase: 'succeeded',
-    currentStep: 'No AppSpec change needed',
+    currentStep: artifactKind === 'code' ? 'No generated code change needed' : 'No AppSpec change needed',
     error: null,
     finishedAt: new Date(),
-  }, 'No semantic AppSpec change detected.');
+  }, artifactKind === 'code' ? 'No generated code change detected.' : 'No semantic AppSpec change detected.');
   await appendEvent({
     runId: input.runId,
     type: 'done',
     message: 'succeeded-without-version',
-    payload: { status: 'succeeded', changed: false, versionCreated: false },
+    payload: { status: 'succeeded', changed: false, versionCreated: false, artifactKind },
   });
+}
+
+async function recordGenerationUsage(
+  runId: string,
+  usage: { promptTokens?: number; completionTokens?: number; totalTokens?: number } | undefined,
+): Promise<void> {
+  if (!usage) return;
+  await prisma.agentRun.update({
+    where: { id: runId },
+    data: {
+      promptTokens: { increment: usage.promptTokens ?? 0 },
+      completionTokens: { increment: usage.completionTokens ?? 0 },
+      totalTokens: { increment: usage.totalTokens ?? 0 },
+    },
+  }).catch(() => undefined);
+}
+
+async function recordAppSpecGenerationOutcome(
+  runId: string,
+  mode: 'initial' | 'edit',
+  outcome: AppSpecGenerationOutcome,
+): Promise<void> {
+  await recordGenerationUsage(runId, outcome.usage);
+  if (outcome.source === 'model') {
+    await appendEvent({
+      runId,
+      type: 'spec.generated',
+      agent: 'alex',
+      message: 'Model generated a validated AppSpec from the requirement.',
+      payload: {
+        mode,
+        source: 'model',
+        model: outcome.model,
+        changed: outcome.changed,
+        name: outcome.spec.name,
+        pages: outcome.spec.pages.length,
+        blocks: outcome.spec.pages.reduce((total, page) => total + page.blocks.length, 0),
+        entities: outcome.spec.entities.length,
+      },
+    });
+  } else if (outcome.fallbackReason) {
+    await appendEvent({
+      runId,
+      type: 'spec.generation.fallback',
+      agent: 'system',
+      message: 'Model AppSpec generation was unavailable or invalid; using the deterministic AppSpec fallback.',
+      payload: { mode, source: 'deterministic', reason: outcome.fallbackReason },
+    });
+  }
+}
+
+async function recordCodeGenerationOutcome(
+  runId: string,
+  mode: 'initial' | 'edit',
+  outcome: CodeGenerationOutcome,
+  build: SandboxBuildResult | null,
+): Promise<void> {
+  await recordGenerationUsage(runId, outcome.usage);
+  if (outcome.fallbackReason) {
+    await appendEvent({
+      runId,
+      type: 'code.generation.fallback',
+      agent: 'system',
+      message: 'Model code generation was unavailable or invalid; using the deterministic code fallback where available.',
+      payload: { mode, source: outcome.source, reason: outcome.fallbackReason },
+    });
+  }
+  if (build?.ok && outcome.files) {
+    await appendEvent({
+      runId,
+      type: 'code.generated',
+      agent: 'alex',
+      message: 'Generated React/HTML code built successfully in the npm sandbox.',
+      payload: {
+        mode,
+        source: outcome.source,
+        model: outcome.model,
+        buildId: build.buildId,
+        fileCount: Object.keys(outcome.files).length,
+        files: Object.keys(outcome.files).sort(),
+      },
+    });
+  } else if (build && !build.ok) {
+    await appendEvent({
+      runId,
+      type: 'code.build.failed',
+      agent: 'system',
+      message: 'Generated code failed to build in the npm sandbox; falling back.',
+      payload: {
+        mode,
+        source: outcome.source,
+        model: outcome.model,
+        error: (build.error ?? build.log).slice(0, 1200),
+      },
+    });
+  }
+}
+
+interface PreparedCodeArtifact {
+  kind: 'code';
+  files: CodeFileMap;
+  build: SandboxBuildResult;
+  changedFiles?: string[];
+  verification?: PreviewVerification;
+}
+
+function platformLimitationNote(prompt: string | undefined): string {
+  if (!prompt) return '';
+  const asksForNativeOr3d = /(3D|三维|iOS|Android|原生应用|原生\s*App|PWA|service\s*worker|小游戏引擎)/i.test(prompt);
+  return asksForNativeOr3d
+    ? '说明：当前预览为沙盒内 React Web 实现；原生 iOS/Android 应用、3D 引擎与 PWA 离线能力受预览环境限制未实现。'
+    : '';
+}
+
+function verificationConclusion(
+  verification: PreviewVerification,
+  artifactKind: 'appspec' | 'code',
+  options?: { changedFiles?: string[]; prompt?: string },
+): string {
+  if (!verification.ok) return `验证结论：问题尚未解决——${verification.summary}`;
+  if (artifactKind === 'code') {
+    const changed = options?.changedFiles && options.changedFiles.length > 0
+      ? `更新文件：${options.changedFiles.join('、')}。`
+      : '';
+    const limitation = platformLimitationNote(options?.prompt);
+    return `验证结论：本次需求已处理并通过服务端预览检查（npm 沙箱构建成功、产物自包含、未使用 sandbox 不兼容 API）。${changed}${limitation}已保存为新版本，请刷新预览确认交互效果。`;
+  }
+  return '验证结论：本次修改已通过服务端预览检查（AppSpec schema、语义与链接校验通过）。已保存为新版本，请在预览中确认。';
+}
+
+async function appendPreviewVerification(
+  runId: string,
+  mode: 'initial' | 'edit',
+  artifactKind: 'appspec' | 'code',
+  verification: PreviewVerification,
+  options?: { changedFiles?: string[]; prompt?: string },
+): Promise<string> {
+  const conclusion = verificationConclusion(verification, artifactKind, options);
+  await appendEvent({
+    runId,
+    type: verification.ok ? 'preview.verified' : 'preview.failed',
+    agent: 'validator',
+    message: conclusion,
+    payload: {
+      mode,
+      artifactKind,
+      ok: verification.ok,
+      checks: verification.checks,
+      issues: verification.issues,
+      ...(options?.changedFiles ? { changedFiles: options.changedFiles } : {}),
+    },
+  });
+  return conclusion;
+}
+
+function toCreateCodeArtifact(artifact: PreparedCodeArtifact | undefined): CreateCodeArtifactInput | undefined {
+  if (!artifact) return undefined;
+  return {
+    kind: 'code',
+    files: artifact.files,
+    buildStatus: artifact.build.buildStatus,
+    buildLog: artifact.build.log,
+    buildId: artifact.build.buildId,
+  };
+}
+
+interface PreparedRunCandidate {
+  candidate: AppSpec;
+  intent: string;
+  operations: unknown[];
+  source: VersionSource;
+  specSource: 'model' | 'deterministic';
+  specModel: string | null;
+  artifact?: PreparedCodeArtifact;
+}
+
+interface UnchangedEditResult extends EditResult {
+  artifactKind?: 'appspec' | 'code';
+}
+
+async function tryInitialCodeArtifact(input: {
+  runId: string;
+  prompt: string;
+  appName?: string;
+  provider: ResolvedProvider;
+  remoteReady: boolean;
+}): Promise<{
+  outcome: CodeGenerationOutcome & { files: CodeFileMap };
+  build: SandboxBuildResult & { ok: true };
+  verification: PreviewVerification;
+} | null> {
+  const outcome = await generateCodeFiles({
+    prompt: input.prompt,
+    ...(input.appName ? { appName: input.appName } : {}),
+    provider: input.provider,
+    remoteReady: input.remoteReady,
+  });
+  if (!outcome.files) {
+    await recordCodeGenerationOutcome(input.runId, 'initial', outcome, null);
+    return null;
+  }
+  const build = await buildGeneratedCode({ files: outcome.files });
+  if (!build.ok) {
+    await recordCodeGenerationOutcome(input.runId, 'initial', outcome, build);
+    return null;
+  }
+  const verification = await verifyCodePreview(outcome.files, build);
+  if (!verification.ok) {
+    await recordGenerationUsage(input.runId, outcome.usage);
+    await appendPreviewVerification(input.runId, 'initial', 'code', verification);
+    return null;
+  }
+  await recordCodeGenerationOutcome(input.runId, 'initial', outcome, build);
+  return {
+    outcome: outcome as CodeGenerationOutcome & { files: CodeFileMap },
+    build: build as SandboxBuildResult & { ok: true },
+    verification,
+  };
+}
+
+async function prepareRunCandidate(input: {
+  runId: string;
+  project: { id: string; name: string; workingSpecJson: string; currentVersionId: string | null };
+  prompt: string;
+  budget: RunBudget;
+  provider: ResolvedProvider;
+  brain: NegotiationBrain;
+}): Promise<{ unchanged: UnchangedEditResult } | ({ unchanged?: undefined } & PreparedRunCandidate)> {
+  const currentSpec = JSON.parse(input.project.workingSpecJson) as AppSpec;
+  const remoteReady = input.brain.orchestrationMode === 'multi-agent-real';
+  const instruction = input.budget.resumedAnswer
+    ? `${input.prompt}\n\nReviewer guidance: ${input.budget.resumedAnswer}`
+    : input.prompt;
+
+  if (input.budget.mode === 'edit') {
+    if (input.project.currentVersionId) {
+      const currentVersion = await prisma.appVersion.findUnique({ where: { id: input.project.currentVersionId } });
+      if (currentVersion?.artifactKind === 'code' && currentVersion.codeBuildStatus === 'built') {
+        const currentFiles = parseCodeFiles(currentVersion.codeFilesJson);
+        const outcome = await generateEditedCodeFiles({
+          instruction,
+          currentFiles,
+          appName: input.project.name,
+          provider: input.provider,
+          remoteReady,
+        });
+        await recordGenerationUsage(input.runId, outcome.usage);
+        if (outcome.fallbackReason) {
+          await appendEvent({
+            runId: input.runId,
+            type: 'code.generation.fallback',
+            agent: 'system',
+            message: 'Model code edit failed; the current code artifact was kept.',
+            payload: { mode: 'edit', source: outcome.source, reason: outcome.fallbackReason },
+          });
+        }
+        if (!outcome.changed || !outcome.files) {
+          const reply = outcome.fallbackReason
+            ? `${outcome.reply}\n验证结论：问题尚未解决——${outcome.fallbackReason}`
+            : outcome.reply;
+          return {
+            unchanged: {
+              spec: currentSpec,
+              changed: false,
+              intent: input.prompt,
+              reply,
+              operations: [],
+              artifactKind: 'code',
+            },
+          };
+        }
+        const build = await buildGeneratedCode({ files: outcome.files });
+        if (!build.ok) {
+          await appendEvent({
+            runId: input.runId,
+            type: 'code.build.failed',
+            agent: 'system',
+            message: 'Updated generated code failed to build; the current version was kept.',
+            payload: { mode: 'edit', source: outcome.source, error: (build.error ?? build.log).slice(0, 1200) },
+          });
+          const conclusion = await appendPreviewVerification(input.runId, 'edit', 'code', {
+            ok: false,
+            checks: [{ id: 'build', status: 'fail', message: build.error ?? build.log }],
+            issues: [build.error ?? 'npm sandbox build failed'],
+            summary: '预览检查未通过：npm 沙箱构建失败。',
+          });
+          return {
+            unchanged: {
+              spec: currentSpec,
+              changed: false,
+              intent: input.prompt,
+              reply: `模型更新了源码但 npm 沙箱构建失败，当前版本保持不变。\n${conclusion}`,
+              operations: [],
+              artifactKind: 'code',
+            },
+          };
+        }
+        const verification = await verifyCodePreview(outcome.files, build);
+        if (!verification.ok) {
+          const conclusion = await appendPreviewVerification(input.runId, 'edit', 'code', verification);
+          return {
+            unchanged: {
+              spec: currentSpec,
+              changed: false,
+              intent: input.prompt,
+              reply: `模型更新了源码，但服务端预览检查未通过，当前版本保持不变。\n${conclusion}`,
+              operations: [],
+              artifactKind: 'code',
+            },
+          };
+        }
+        await appendEvent({
+          runId: input.runId,
+          type: 'code.generated',
+          agent: 'alex',
+          message: 'Updated React/HTML code built successfully in the npm sandbox.',
+          payload: {
+            mode: 'edit',
+            source: outcome.source,
+            model: outcome.model,
+            buildId: build.buildId,
+            fileCount: Object.keys(outcome.files).length,
+            files: Object.keys(outcome.files).sort(),
+            ...(outcome.changedFiles ? { changedFiles: outcome.changedFiles } : {}),
+          },
+        });
+        return {
+          candidate: ensureValidCodeArtifactSpec(currentSpec, instruction),
+          intent: input.prompt,
+          operations: [{ type: 'code-build', detail: `Rebuilt ${Object.keys(outcome.files).length} generated source file(s) in the npm sandbox.` }],
+          source: 'chat',
+          specSource: outcome.source,
+          specModel: outcome.model,
+          artifact: {
+            kind: 'code',
+            files: outcome.files,
+            build,
+            verification,
+            changedFiles: outcome.changedFiles ?? Object.keys(outcome.files).sort(),
+          },
+        };
+      }
+    }
+
+    // An existing AppSpec project can be promoted to a generated React/HTML
+    // code artifact when the new requirement explicitly asks for React/HTML
+    // code or a game that the AppSpec block catalog cannot express (for
+    // example Sudoku). The new version replaces the AppSpec artifact while
+    // older versions remain restorable.
+    if (detectCodeRequest(input.prompt)) {
+      const outcome = await generateCodeFiles({
+        prompt: instruction,
+        appName: input.project.name,
+        provider: input.provider,
+        remoteReady,
+      });
+      if (outcome.files) {
+        const build = await buildGeneratedCode({ files: outcome.files });
+        if (!build.ok) {
+          await recordCodeGenerationOutcome(input.runId, 'edit', outcome, build);
+        } else {
+          const verification = await verifyCodePreview(outcome.files, build);
+          if (!verification.ok) {
+            await recordGenerationUsage(input.runId, outcome.usage);
+            const conclusion = await appendPreviewVerification(input.runId, 'edit', 'code', verification);
+            return {
+              unchanged: {
+                spec: currentSpec,
+                changed: false,
+                intent: input.prompt,
+                reply: `生成的代码未通过服务端预览检查，当前版本保持不变。\n${conclusion}`,
+                operations: [],
+                artifactKind: 'appspec',
+              },
+            };
+          }
+          await recordCodeGenerationOutcome(input.runId, 'edit', outcome, build);
+          const appName = outcome.appName?.trim();
+          const baseCandidate: AppSpec = appName
+            ? { ...currentSpec, name: appName, navigation: { ...currentSpec.navigation, brand: appName } }
+            : currentSpec;
+          return {
+            candidate: ensureValidCodeArtifactSpec(baseCandidate, instruction),
+            intent: input.prompt,
+            operations: [{
+              type: 'code-build',
+              detail: `Built ${Object.keys(outcome.files).length} generated source file(s) in the npm sandbox.`,
+            }],
+            source: 'chat',
+            specSource: outcome.source,
+            specModel: outcome.model,
+            artifact: {
+              kind: 'code',
+              files: outcome.files,
+              build,
+              verification,
+              changedFiles: outcome.changedFiles ?? Object.keys(outcome.files).sort(),
+            },
+          };
+        }
+      } else {
+        await recordCodeGenerationOutcome(input.runId, 'edit', outcome, null);
+      }
+    }
+
+    const outcome = await generateEditedAppSpec({
+      currentSpec,
+      instruction,
+      selection: input.budget.selection,
+      provider: input.provider,
+      remoteReady,
+    });
+    await recordAppSpecGenerationOutcome(input.runId, 'edit', outcome);
+    if (!outcome.changed) {
+      return {
+        unchanged: {
+          spec: outcome.spec,
+          changed: false,
+          intent: input.prompt,
+          reply: outcome.reply,
+          operations: outcome.operations as EditResult['operations'],
+          artifactKind: 'appspec',
+        },
+      };
+    }
+    const source: VersionSource = outcome.source === 'model'
+      ? 'chat'
+      : outcome.operations.some((op) => {
+          const type = (op as { type?: string }).type;
+          return type === 'theme' || type === 'selection-patch';
+        })
+        ? 'theme'
+        : 'chat';
+    return {
+      candidate: outcome.spec,
+      intent: input.prompt,
+      operations: outcome.operations,
+      source,
+      specSource: outcome.source,
+      specModel: outcome.model,
+    };
+  }
+
+  if (detectCodeRequest(input.prompt)) {
+    const codeResult = await tryInitialCodeArtifact({
+      runId: input.runId,
+      prompt: instruction,
+      appName: input.project.name,
+      provider: input.provider,
+      remoteReady,
+    });
+    if (codeResult) {
+      const appName = codeResult.outcome.appName?.trim();
+      const baseCandidate: AppSpec = appName
+        ? { ...currentSpec, name: appName, navigation: { ...currentSpec.navigation, brand: appName } }
+        : currentSpec;
+      return {
+        candidate: ensureValidCodeArtifactSpec(baseCandidate, instruction),
+        intent: input.prompt,
+        operations: [{
+          type: 'code-build',
+          detail: `Built ${Object.keys(codeResult.outcome.files).length} generated source file(s) in the npm sandbox.`,
+        }],
+        source: 'initial',
+        specSource: codeResult.outcome.source,
+        specModel: codeResult.outcome.model,
+        artifact: {
+          kind: 'code',
+          files: codeResult.outcome.files,
+          build: codeResult.build,
+          verification: codeResult.verification,
+          changedFiles: codeResult.outcome.changedFiles ?? Object.keys(codeResult.outcome.files).sort(),
+        },
+      };
+    }
+  }
+
+  const outcome = await generateInitialAppSpec({
+    prompt: instruction,
+    baseSpec: currentSpec,
+    provider: input.provider,
+    remoteReady,
+  });
+  await recordAppSpecGenerationOutcome(input.runId, 'initial', outcome);
+  return {
+    candidate: outcome.spec,
+    intent: input.prompt,
+    operations: outcome.operations,
+    source: 'initial',
+    specSource: outcome.source,
+    specModel: outcome.model,
+  };
+}
+
+/**
+ * Code artifacts carry an AppSpec baseline for navigation/publish metadata.
+ * Older AppSpec rows can contain links that the stricter validator now rejects;
+ * replace an invalid baseline with a clean deterministic spec so the generated
+ * code artifact can still be versioned and published.
+ */
+function ensureValidCodeArtifactSpec(candidate: AppSpec, prompt: string): AppSpec {
+  if (validateAppSpec(candidate).valid) return candidate;
+  const { spec } = generateInitialSpec({ prompt, name: candidate.name });
+  return spec;
+}
+
+async function removeOrphanSeedRecords(projectId: string, spec: AppSpec): Promise<void> {
+  const keep = spec.entities.map((entity) => entity.name);
+  await prisma.entityRecord.deleteMany({
+    where: { projectId, entityName: { notIn: keep } },
+  }).catch(() => undefined);
 }
 
 export function startRunForNewMessage(input: StartRunInput): Promise<RunDetailDTO> {
@@ -317,46 +859,68 @@ async function runSingleAgentAndBuild(
   brain: NegotiationBrain,
 ): Promise<void> {
   const project = await prisma.project.findUniqueOrThrow({ where: { id: projectId } });
-  const currentSpec = JSON.parse(project.workingSpecJson) as AppSpec;
-  let candidate: AppSpec = currentSpec;
-  let intent = prompt;
-  let operations: unknown[] = [];
-  let source: VersionSource = 'initial';
-
-  if (budget.mode === 'edit') {
-    const edit = applyChatEdit(currentSpec, prompt, budget.selection);
-    if (!edit.changed) {
-      await completeUnchangedEditRun({ runId, agent: 'alex', edit });
-      return;
-    }
-    candidate = edit.spec;
-    intent = edit.intent;
-    operations = edit.operations;
-    source = edit.operations.some((op) => op.type === 'theme' || op.type === 'selection-patch') ? 'theme' : 'chat';
+  const prepared = await prepareRunCandidate({ runId, project, prompt, budget, provider, brain });
+  if (prepared.unchanged) {
+    await completeUnchangedEditRun({
+      runId,
+      agent: 'alex',
+      edit: prepared.unchanged,
+      artifactKind: prepared.unchanged.artifactKind ?? 'appspec',
+    });
+    return;
   }
+  const candidate = prepared.candidate;
+  let intent = prepared.intent;
+  const operations = prepared.operations;
+  const source = prepared.source;
 
   if (budget.resumedAnswer) intent = `${intent}\nReviewer guidance: ${budget.resumedAnswer}`;
 
   await patchRun(runId, {
     phase: 'generating',
-    currentStep: 'Alex is applying the request and preparing validation',
+    currentStep: prepared.artifact
+      ? 'Alex built the generated React/HTML code in the npm sandbox and is preparing validation'
+      : prepared.specSource === 'model'
+        ? 'Alex is applying the model-generated AppSpec and preparing validation'
+        : 'Alex is applying the request and preparing validation',
   }, 'Single-agent fast path started.');
 
   const summary = await brain.text({
     role: 'alex',
     stage: 'single-agent-build',
-    instruction: 'Act as Alex in the Solo/Single-Agent fast path. Explain the concrete AppSpec change, impacted pages/entities, and that the deterministic Validator and immutable version boundary remain mandatory. Do not claim arbitrary generated code was executed.',
+    instruction: prepared.artifact
+      ? 'Act as Alex in the Solo/Single-Agent fast path. Summarize the concrete generated React/HTML code changes using ONLY the provided code artifact facts (changedFiles, build, verification). Do NOT mention AppSpec pages/entities. Do not claim features beyond the changed code and verification; note platform limitations when the requirement asks for native/3D capabilities.'
+      : 'Act as Alex in the Solo/Single-Agent fast path. Explain the concrete AppSpec change, impacted pages/entities, and that the deterministic Validator and immutable version boundary remain mandatory. Do not claim arbitrary generated code was executed outside the npm build sandbox.',
     prompt,
-    context: {
-      mode: budget.mode,
-      intent,
-      operations,
-      pageCount: candidate.pages.length,
-      entityCount: candidate.entities.length,
-    },
-    fallback: budget.mode === 'initial'
-      ? 'Applied the prompt to a validated starter AppSpec and prepared the runtime, records, version and publish boundaries for review.'
-      : 'Applied a constrained immutable AppSpec edit and prepared the candidate for semantic validation and version diffing.',
+    context: prepared.artifact
+      ? {
+          mode: budget.mode,
+          intent,
+          specSource: prepared.specSource,
+          artifactKind: 'code',
+          operations,
+          codeFiles: Object.keys(prepared.artifact.files).sort(),
+          changedFiles: prepared.artifact.changedFiles ?? [],
+          codeBuildId: prepared.artifact.build.buildId,
+          previewVerified: prepared.artifact.verification?.ok ?? false,
+          verificationSummary: prepared.artifact.verification?.summary,
+        }
+      : {
+          mode: budget.mode,
+          intent,
+          operations,
+          specSource: prepared.specSource,
+          artifactKind: 'appspec',
+          pageCount: candidate.pages.length,
+          entityCount: candidate.entities.length,
+        },
+    fallback: prepared.artifact
+      ? `Updated the generated React/HTML code (${(prepared.artifact.changedFiles ?? []).join(', ') || 'no file changed'}) and rebuilt it in the npm sandbox. ${prepared.artifact.verification?.summary ?? ''}`.trim()
+      : budget.mode === 'initial'
+        ? (prepared.specSource === 'model'
+          ? 'Applied the model-generated AppSpec from the requirement and prepared it for deterministic semantic validation, versioning and publish boundaries.'
+          : 'Applied the prompt to a validated starter AppSpec and prepared the runtime, records, version and publish boundaries for review.')
+        : 'Applied a constrained immutable AppSpec edit and prepared the candidate for semantic validation and version diffing.',
     round: 0,
     topicKey: 'single-agent-build',
     maxTokens: 320,
@@ -372,11 +936,33 @@ async function runSingleAgentAndBuild(
     payload: {
       singleAgent: true,
       operations,
+      specSource: prepared.specSource,
+      specModel: prepared.specModel,
+      artifactKind: prepared.artifact ? 'code' : 'appspec',
+      ...(prepared.artifact ? { codeBuildId: prepared.artifact.build.buildId, codeFiles: Object.keys(prepared.artifact.files), changedFiles: prepared.artifact.changedFiles ?? [] } : {}),
       modelBrain: brain.orchestrationMode === 'multi-agent-real',
     },
   });
   await delay(env.agentTurnDelayMs);
   if (await isStopRequested(runId)) return finishStopped(runId);
+
+  if (prepared.artifact) {
+    await recordAgentMessage({
+      runId,
+      fromAgent: 'validator',
+      kind: 'tool_result',
+      round: 0,
+      topicKey: 'single-agent-build',
+      content: `Generated code build passed in the npm sandbox (${Object.keys(prepared.artifact.files).length} source files, build ${prepared.artifact.build.buildId}).`,
+      payload: {
+        tool: 'build_generated_code',
+        ok: true,
+        buildId: prepared.artifact.build.buildId,
+        files: Object.keys(prepared.artifact.files).sort(),
+        singleAgent: true,
+      },
+    });
+  }
 
   await recordAgentMessage({
     runId,
@@ -411,17 +997,32 @@ async function runSingleAgentAndBuild(
     return;
   }
 
+  const artifactKind = prepared.artifact ? 'code' : 'appspec';
+  const previewVerification = prepared.artifact?.verification ?? verifyAppSpecPreview(candidate);
+  const verificationSummary = await appendPreviewVerification(runId, budget.mode, artifactKind, previewVerification, {
+    prompt,
+    ...(prepared.artifact?.changedFiles ? { changedFiles: prepared.artifact.changedFiles } : {}),
+  });
   await recordAgentMessage({
     runId,
     fromAgent: 'alex',
     kind: 'decision',
     round: 0,
     topicKey: 'single-agent-build',
-    content: 'Single-agent candidate passed validation. Creating an immutable version and refreshing the working canvas.',
-    payload: { decision: 'accept_validated_candidate', singleAgent: true },
+    content: `${prepared.artifact
+      ? 'Single-agent candidate and generated code build passed validation. Creating an immutable version and refreshing the working canvas.'
+      : 'Single-agent candidate passed validation. Creating an immutable version and refreshing the working canvas.'}\n${verificationSummary}`,
+    payload: {
+      decision: 'accept_validated_candidate',
+      singleAgent: true,
+      artifactKind,
+      ...(prepared.artifact ? { codeBuildId: prepared.artifact.build.buildId } : {}),
+      previewVerification: { ok: previewVerification.ok, summary: verificationSummary },
+    },
   });
-  await appendEvent({ runId, type: 'consensus.reached', agent: 'alex', message: 'Single-agent run produced a validated AppSpec.', payload: { singleAgent: true } });
+  await appendEvent({ runId, type: 'consensus.reached', agent: 'alex', message: 'Single-agent run produced a validated artifact.', payload: { singleAgent: true, artifactKind, previewVerified: previewVerification.ok } });
 
+  const codeArtifact = toCreateCodeArtifact(prepared.artifact);
   const version = await createVersion({
     projectId,
     spec: candidate,
@@ -430,12 +1031,16 @@ async function runSingleAgentAndBuild(
     parentVersionId: project.currentVersionId,
     runId,
     creatorDisplayName: 'Alex · Engineer',
+    ...(codeArtifact ? { artifact: codeArtifact } : {}),
   });
 
   await prisma.project.update({
     where: { id: projectId },
     data: { name: candidate.name, workingSpecJson: JSON.stringify(candidate) },
   });
+  if (budget.mode === 'initial' && prepared.specSource === 'model' && !prepared.artifact) {
+    await removeOrphanSeedRecords(projectId, candidate);
+  }
 
   if (env.aiVersionSummary && provider.apiKey && provider.kind !== 'deterministic') {
     await generateAiSummaryForVersion(version.id, provider, runId);
@@ -460,23 +1065,20 @@ async function runNegotiationAndBuild(
   brain: NegotiationBrain,
 ): Promise<void> {
   const project = await prisma.project.findUniqueOrThrow({ where: { id: projectId } });
-  const currentSpec = JSON.parse(project.workingSpecJson) as AppSpec;
-  let candidate: AppSpec = currentSpec;
-  let intent = prompt;
-  let operations: unknown[] = [];
-  let source: VersionSource = 'initial';
-
-  if (budget.mode === 'edit') {
-    const edit = applyChatEdit(currentSpec, prompt, budget.selection);
-    if (!edit.changed) {
-      await completeUnchangedEditRun({ runId, agent: 'mike', edit });
-      return;
-    }
-    candidate = edit.spec;
-    intent = edit.intent;
-    operations = edit.operations;
-    source = edit.operations.some((op) => op.type === 'theme' || op.type === 'selection-patch') ? 'theme' : 'chat';
+  const prepared = await prepareRunCandidate({ runId, project, prompt, budget, provider, brain });
+  if (prepared.unchanged) {
+    await completeUnchangedEditRun({
+      runId,
+      agent: 'mike',
+      edit: prepared.unchanged,
+      artifactKind: prepared.unchanged.artifactKind ?? 'appspec',
+    });
+    return;
   }
+  const candidate = prepared.candidate;
+  let intent = prepared.intent;
+  const operations = prepared.operations;
+  const source = prepared.source;
 
   if (budget.resumedAnswer) intent = `${intent}\nReviewer guidance: ${budget.resumedAnswer}`;
 
@@ -487,13 +1089,25 @@ async function runNegotiationAndBuild(
     stage: 'product-scope-proposal',
     instruction: 'Act as Emma, product/UX lead. Propose a crisp scope and reviewer journey, identify the key screens and data needs, and explain why this is testable in a no-registration demo. Do not claim implementation has finished.',
     prompt,
-    context: {
-      mode: budget.mode,
-      intent,
-      reviewerGuidance: budget.resumedAnswer ?? null,
-      pages: candidate.pages.map((page) => ({ id: page.id, title: page.title, slug: page.slug })),
-      entities: candidate.entities.map((entity) => ({ name: entity.name, fields: entity.fields.map((field) => field.name) })),
-    },
+    context: prepared.artifact
+      ? {
+          mode: budget.mode,
+          intent,
+          reviewerGuidance: budget.resumedAnswer ?? null,
+          artifactKind: 'code',
+          codeFiles: Object.keys(prepared.artifact.files).sort(),
+          changedFiles: prepared.artifact.changedFiles ?? [],
+          codeBuildId: prepared.artifact.build.buildId,
+          verificationSummary: prepared.artifact.verification?.summary,
+        }
+      : {
+          mode: budget.mode,
+          intent,
+          reviewerGuidance: budget.resumedAnswer ?? null,
+          artifactKind: 'appspec',
+          pages: candidate.pages.map((page) => ({ id: page.id, title: page.title, slug: page.slug })),
+          entities: candidate.entities.map((entity) => ({ name: entity.name, fields: entity.fields.map((field) => field.name) })),
+        },
     fallback: budget.mode === 'initial'
       ? 'Deliver a no-registration reviewer path: prompt → negotiated AppSpec → interactive runtime → persisted records → version history → publish/remix.'
       : 'Limit the change to strongly typed AppSpec surfaces so the runtime, validation and version diff remain predictable.',
@@ -513,6 +1127,8 @@ async function runNegotiationAndBuild(
     payload: {
       intent,
       templateId: candidate.templateId,
+      specSource: prepared.specSource,
+      specModel: prepared.specModel,
       pages: candidate.pages.map((page) => ({ id: page.id, title: page.title, slug: page.slug })),
       entities: candidate.entities.map((entity) => ({ name: entity.name, fields: entity.fields.map((field) => field.name) })),
       reviewerGuidance: budget.resumedAnswer ?? null,
@@ -608,10 +1224,19 @@ async function runNegotiationAndBuild(
       mode: budget.mode,
       intent,
       operations,
+      specSource: prepared.specSource,
+      artifactKind: prepared.artifact ? 'code' : 'appspec',
+      ...(prepared.artifact ? { codeFiles: Object.keys(prepared.artifact.files), codeBuildId: prepared.artifact.build.buildId } : {}),
       pages: candidate.pages.map((page) => ({ id: page.id, title: page.title, blocks: page.blocks.map((block) => block.type) })),
       entities: candidate.entities.map((entity) => ({ name: entity.name, fields: entity.fields.map((field) => field.name) })),
     },
-    fallback: budget.mode === 'initial' ? 'Generated from prompt analysis and a battle-tested domain template, then checked against the shared Zod and semantic validators.' : 'Applied immutable semantic edits and produced a complete next AppSpec candidate for validation and diffing.',
+    fallback: prepared.artifact
+      ? 'Built the requirement as React/HTML source files in the npm sandbox, then checked the generated artifact and AppSpec metadata with the deterministic validators.'
+      : budget.mode === 'initial'
+        ? (prepared.specSource === 'model'
+          ? 'Model generated the AppSpec candidate from the requirement, then checked it against the shared Zod and semantic validators.'
+          : 'Generated from prompt analysis and a battle-tested domain template, then checked against the shared Zod and semantic validators.')
+        : 'Applied immutable semantic edits and produced a complete next AppSpec candidate for validation and diffing.',
     round: 1,
     topicKey: 'appspec-candidate',
     maxTokens: 360,
@@ -626,9 +1251,36 @@ async function runNegotiationAndBuild(
     parentProposalId: architectureProposal.id,
     title: budget.mode === 'initial' ? 'Initial validated AppSpec candidate' : 'Patched AppSpec candidate',
     rationale: alexRationale,
-    payload: { spec: candidate, operations },
-    confidence: 0.9,
+    payload: {
+      spec: candidate,
+      operations,
+      specSource: prepared.specSource,
+      specModel: prepared.specModel,
+      artifactKind: prepared.artifact ? 'code' : 'appspec',
+      ...(prepared.artifact
+        ? { codeFiles: Object.keys(prepared.artifact.files).sort(), codeBuildId: prepared.artifact.build.buildId }
+        : {}),
+    },
+    confidence: prepared.artifact ? 0.86 : 0.9,
   });
+
+  if (prepared.artifact) {
+    await recordAgentMessage({
+      runId,
+      fromAgent: 'validator',
+      kind: 'tool_result',
+      round: 1,
+      topicKey: 'appspec-candidate',
+      proposalId: alexProposal.id,
+      content: `Generated code build passed in the npm sandbox (${Object.keys(prepared.artifact.files).length} source files, build ${prepared.artifact.build.buildId}).`,
+      payload: {
+        tool: 'build_generated_code',
+        ok: true,
+        buildId: prepared.artifact.build.buildId,
+        files: Object.keys(prepared.artifact.files).sort(),
+      },
+    });
+  }
 
   await recordAgentMessage({
     runId,
@@ -667,12 +1319,24 @@ async function runNegotiationAndBuild(
     return;
   }
 
+  const artifactKind = prepared.artifact ? 'code' : 'appspec';
+  const previewVerification = prepared.artifact?.verification ?? verifyAppSpecPreview(candidate);
+  const verificationSummary = await appendPreviewVerification(runId, budget.mode, artifactKind, previewVerification, {
+    prompt,
+    ...(prepared.artifact?.changedFiles ? { changedFiles: prepared.artifact.changedFiles } : {}),
+  });
+
   const approvalContent = await brain.text({
     role: 'bob',
     stage: 'validated-approval',
     instruction: 'Act as Bob after the Validator tool passed. Give a concise approval that references the satisfied architecture constraints and notes the remaining demo/security boundaries. Do not invent test results that were not provided.',
     prompt,
-    context: { validation, proposalId: alexProposal.id },
+    context: {
+      validation,
+      proposalId: alexProposal.id,
+      artifactKind,
+      previewVerification: { ok: previewVerification.ok, summary: previewVerification.summary, checks: previewVerification.checks },
+    },
     fallback: 'Approved. The candidate respects entity references, route slugs, theme tokens and the immutable version boundary. No unresolved blocking critique remains.',
     round: 1,
     topicKey: 'appspec-candidate',
@@ -695,7 +1359,12 @@ async function runNegotiationAndBuild(
     stage: 'consensus-decision',
     instruction: 'Act as Mike closing the run. State the consensus decision, what will be persisted as an immutable version, and what the reviewer can do next in Preview, History, Data and Publish. Keep it to 2-4 sentences.',
     prompt,
-    context: { versionSource: source, validationWarnings: validation.warnings.length, proposalId: alexProposal.id },
+    context: {
+      versionSource: source,
+      validationWarnings: validation.warnings.length,
+      proposalId: alexProposal.id,
+      previewVerification: { ok: previewVerification.ok, summary: previewVerification.summary },
+    },
     fallback: 'Consensus reached: Emma’s scope, Bob’s contract and Alex’s validated AppSpec are accepted. Creating an immutable version and refreshing the working canvas.',
     round: 1,
     topicKey: 'consensus',
@@ -708,12 +1377,20 @@ async function runNegotiationAndBuild(
     kind: 'decision',
     round: 1,
     topicKey: 'consensus',
-    content: decisionContent,
-    payload: { decision: 'accept_candidate', proposalId: alexProposal.id, modelBrain: brain.orchestrationMode === 'multi-agent-real' },
+    content: `${decisionContent}\n${verificationSummary}`,
+    payload: {
+      decision: 'accept_candidate',
+      proposalId: alexProposal.id,
+      artifactKind,
+      ...(prepared.artifact ? { codeBuildId: prepared.artifact.build.buildId } : {}),
+      previewVerification: { ok: previewVerification.ok, summary: verificationSummary },
+      modelBrain: brain.orchestrationMode === 'multi-agent-real',
+    },
   });
-  await appendEvent({ runId, type: 'consensus.reached', agent: 'mike', message: 'The bounded agent team reached consensus.', payload: { round: 1, proposalId: alexProposal.id } });
+  await appendEvent({ runId, type: 'consensus.reached', agent: 'mike', message: 'The bounded agent team reached consensus.', payload: { round: 1, proposalId: alexProposal.id, artifactKind, previewVerified: previewVerification.ok } });
   await appendEvent({ runId, type: 'negotiation.round.completed', agent: 'mike', message: 'Negotiation completed with accepted AppSpec.', payload: { round: 1, status: 'consensus', blockingOpen: false } });
 
+  const codeArtifact = toCreateCodeArtifact(prepared.artifact);
   const version = await createVersion({
     projectId,
     spec: candidate,
@@ -722,12 +1399,16 @@ async function runNegotiationAndBuild(
     parentVersionId: project.currentVersionId,
     runId,
     creatorDisplayName: 'Alex · Engineer',
+    ...(codeArtifact ? { artifact: codeArtifact } : {}),
   });
 
   await prisma.project.update({
     where: { id: projectId },
     data: { name: candidate.name, workingSpecJson: JSON.stringify(candidate) },
   });
+  if (budget.mode === 'initial' && prepared.specSource === 'model' && !prepared.artifact) {
+    await removeOrphanSeedRecords(projectId, candidate);
+  }
 
   if (env.aiVersionSummary && provider.apiKey && provider.kind !== 'deterministic') {
     await generateAiSummaryForVersion(version.id, provider, runId);

@@ -59,10 +59,23 @@ async function buildChecks(projectId: string, requestedSlug?: string): Promise<{
   const slugOwner = await prisma.publishedSite.findUnique({ where: { slug } });
   const slugAvailable = !slugOwner || slugOwner.projectId === projectId;
 
+  const isCodeArtifact = version.artifactKind === 'code';
+  const codeBuildOk = isCodeArtifact && version.codeBuildStatus === 'built';
   const checks: PublishCheck[] = [
     { id: 'schema', label: 'AppSpec schema and semantic references', status: validation.valid ? 'pass' : 'fail', message: validation.valid ? 'Schema, pages, navigation and entity references are valid.' : validation.errors[0]?.message ?? 'AppSpec validation failed.' },
     { id: 'version', label: 'Immutable version', status: 'pass', message: `${version.label} is ready and will be pinned to the public site.` },
-    { id: 'runtime', label: 'Interactive runtime surfaces', status: spec.pages.some((page) => page.blocks.some((block) => ['entityTable', 'recordForm'].includes(block.type))) ? 'pass' : 'warn', message: 'Forms and tables provide real CRUD where included.' },
+    {
+      id: 'runtime',
+      label: 'Interactive runtime surfaces',
+      status: isCodeArtifact
+        ? (codeBuildOk ? 'pass' : 'fail')
+        : (spec.pages.some((page) => page.blocks.some((block) => ['entityTable', 'recordForm', 'game2048'].includes(block.type))) ? 'pass' : 'warn'),
+      message: isCodeArtifact
+        ? (codeBuildOk
+          ? 'Generated React/HTML code was built successfully in the npm sandbox and will be served in a sandboxed iframe.'
+          : 'Generated code artifact is missing a successful npm sandbox build.')
+        : 'Forms, tables and interactive game blocks provide real runtime interactions where included.',
+    },
     { id: 'persistence', label: 'Persistent records', status: 'pass', message: 'SQLite EntityRecord storage is configured for this demo.' },
     { id: 'slug', label: 'Public slug availability', status: slugAvailable ? 'pass' : 'fail', message: slugAvailable ? ` /p/${slug} is available.` : `Slug “${slug}” is already used by another project.` },
     { id: 'run', label: 'Idle generation run', status: activeRun ? 'warn' : 'pass', message: activeRun ? 'A run is still active; publishing pins the current completed version.' : 'No active generation run.' },

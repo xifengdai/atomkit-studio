@@ -74,6 +74,8 @@ export interface VersionSummaryDTO {
   source: VersionSource;
   parentVersionId: string | null;
   restorable: boolean;
+  artifactKind?: 'appspec' | 'code';
+  codeBuildStatus?: 'none' | 'built' | 'failed';
   spec?: unknown;
   createdAt: string;
 }
@@ -100,6 +102,7 @@ export function blockLabel(type: string): string {
     cta: 'Call to action',
     footer: 'Footer',
     richText: 'Rich text',
+    game2048: '2048 game',
   };
   return labels[type] ?? type;
 }

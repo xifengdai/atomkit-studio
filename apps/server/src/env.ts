@@ -91,6 +91,27 @@ export const env = {
 
   automationSchedulerEnabled: boolean('AUTOMATION_SCHEDULER_ENABLED', true),
   automationSchedulerIntervalMs: number('AUTOMATION_SCHEDULER_INTERVAL_MS', 30_000),
+
+  // Generated React/HTML code sandbox. Builds run in a fresh temporary
+  // workspace with a fixed trusted Vite config and local toolchain; output is
+  // copied to a per-build directory under codeSandboxRoot and served inside a
+  // sandboxed iframe.
+  codeSandboxRoot: process.env.CODE_SANDBOX_ROOT
+    ? resolve(process.cwd(), process.env.CODE_SANDBOX_ROOT)
+    : resolve(process.cwd(), 'data/code-builds'),
+  codeSandboxNodeModules: process.env.CODE_SANDBOX_NODE_MODULES
+    ? resolve(process.cwd(), process.env.CODE_SANDBOX_NODE_MODULES)
+    : resolve(process.cwd(), 'apps/web/node_modules'),
+  codeSandboxTimeoutMs: number('CODE_SANDBOX_TIMEOUT_MS', 60_000),
+  codeSandboxMaxFiles: number('CODE_SANDBOX_MAX_FILES', 40),
+  codeSandboxMaxFileChars: number('CODE_SANDBOX_MAX_FILE_CHARS', 120_000),
+  codeSandboxMaxTotalChars: number('CODE_SANDBOX_MAX_TOTAL_CHARS', 500_000),
+
+  // Pre-mounted agent skills installed under the project (for example via
+  // `npx skills add https://github.com/anthropics/skills --skill frontend-design`).
+  agentSkillsDir: process.env.AGENT_SKILLS_DIR
+    ? resolve(process.cwd(), process.env.AGENT_SKILLS_DIR)
+    : resolve(process.cwd(), '.agents/skills'),
 };
 
 export type AppEnv = typeof env;

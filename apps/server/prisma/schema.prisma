@@ -13,6 +13,7 @@ model Project {
   name              String
   prompt            String
   templateId        String?
+  templateSelected  Boolean  @default(false)
   teamMode          Boolean  @default(true)
   inputMode         String   @default("build")
   slug              String?
@@ -224,6 +225,11 @@ model AppVersion {
   description         String?
   changeSummaryJson   String?
   specJson            String
+  artifactKind        String   @default("appspec")
+  codeFilesJson       String?
+  codeBuildStatus     String   @default("none")
+  codeBuildLog        String?
+  codeBuildId         String?
   aiSummary           String?
   summaryStatus       String   @default("ready")
   summaryProvider     String?

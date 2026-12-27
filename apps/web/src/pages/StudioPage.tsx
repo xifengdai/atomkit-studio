@@ -7,12 +7,14 @@ import { CodeWorkspace } from '../studio/CodeWorkspace';
 import { DataPanel } from '../studio/DataPanel';
 import { HistoryDrawer } from '../studio/HistoryDrawer';
 import { PreviewPane } from '../studio/PreviewPane';
+import { PendingPreviewBody } from '../studio/PendingPreview';
 import { StudioTopBar, type StudioPanel } from '../studio/StudioTopBar';
 import { StateView } from '../components/ui';
 import { useToast } from '../components/Toast';
 import {
   queryKeys,
   useProject,
+  useProjectArtifact,
   useProviderStatus,
   useRun,
   useRuns,
@@ -20,6 +22,7 @@ import {
   useSendMessage,
   useWorkingSpec,
 } from '../lib/queries';
+import { generatedCodePreviewUrl } from '../lib/code-artifact';
 import { useRunStream } from '../lib/useRunStream';
 import { isMissingRunError } from '../lib/run-polling';
 import { cn, downloadJson } from '../lib/format';
@@ -52,6 +55,8 @@ export function StudioPage() {
 
   const projectQuery = useProject(projectId);
   const specQuery = useWorkingSpec(projectId);
+  const artifactQuery = useProjectArtifact(projectId);
+  const codePreviewUrl = generatedCodePreviewUrl(artifactQuery.data);
   const runsQuery = useRuns(projectId);
   const runFromUrlQuery = useRun(runParam ?? undefined);
   const providerQuery = useProviderStatus();
@@ -93,6 +98,13 @@ export function StudioPage() {
   const provider = providerQuery.data;
   const providerOffline = runUsesOfflineEngine(selectedRun, provider);
   const effectiveProviderLabel = runEffectiveLabel(selectedRun, provider);
+  // Free-prompt projects (no template chosen) show a neutral pending page
+  // instead of the auto-detected fallback template until the first version exists.
+  const pendingPreview = Boolean(project && !project.templateSelected && !project.currentVersionId);
+  const pendingRun = liveRun ?? selectedRun ?? runs[0] ?? null;
+  const pendingPreviewState: 'generating' | 'stalled' = pendingRun && ['failed', 'stopped'].includes(pendingRun.status)
+    ? 'stalled'
+    : 'generating';
 
   useEffect(() => {
     setLocalSpec(serverSpec);
@@ -119,6 +131,9 @@ export function StudioPage() {
     if (!liveRunId) return undefined;
     const timer = window.setInterval(() => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.workingSpec(projectId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.artifact(projectId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.files(projectId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.project(projectId) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.runs(projectId) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.messages(projectId) });
     }, 2500);
@@ -130,6 +145,9 @@ export function StudioPage() {
     const liveRunFinished = liveRun && isTerminalRunStatus(liveRun.status);
     if (!selectedRunFinished && !liveRunFinished) return;
     void queryClient.invalidateQueries({ queryKey: queryKeys.workingSpec(projectId) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.artifact(projectId) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.files(projectId) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.project(projectId) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.versions(projectId) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.messages(projectId) });
   }, [
@@ -303,10 +321,15 @@ export function StudioPage() {
 
         <main className="studio-main" aria-label={t('Studio 工作区')}>
           {panel === 'preview' && (
-            spec ? (
+            pendingPreview ? (
+              <section className="preview-pane pending-preview-pane" data-testid="pending-preview-pane">
+                <PendingPreviewBody state={pendingPreviewState} />
+              </section>
+            ) : spec ? (
               <PreviewPane
                 projectId={projectId}
                 spec={spec}
+                codePreviewUrl={codePreviewUrl}
                 selection={selection}
                 onSelectionChange={setSelection}
                 onPersistSpec={handlePersistSpec}
@@ -318,7 +341,7 @@ export function StudioPage() {
           )}
 
           {panel === 'code' && (
-            spec ? <CodeWorkspace projectId={projectId} spec={spec} /> : <StudioCanvasLoading specQuery={specQuery} />
+            spec ? <CodeWorkspace projectId={projectId} spec={spec} artifactKind={artifactQuery.data?.artifactKind} /> : <StudioCanvasLoading specQuery={specQuery} />
           )}
 
           {panel === 'data' && (
@@ -334,6 +357,8 @@ export function StudioPage() {
         onClose={handleCloseHistory}
         onRestored={() => {
           void queryClient.invalidateQueries({ queryKey: queryKeys.workingSpec(projectId) });
+          void queryClient.invalidateQueries({ queryKey: queryKeys.artifact(projectId) });
+          void queryClient.invalidateQueries({ queryKey: queryKeys.files(projectId) });
           void queryClient.invalidateQueries({ queryKey: queryKeys.project(projectId) });
         }}
       />

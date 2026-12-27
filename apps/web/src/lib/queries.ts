@@ -12,6 +12,7 @@ import type {
   CreatedProjectResponse,
   Interaction,
   Project,
+  ProjectArtifact,
   PublishRequest,
   RecordItem,
   SelectionContext,
@@ -32,6 +33,7 @@ export type DataScope =
 export const queryKeys = {
   providerStatus: ['provider', 'status'] as const,
   providerPresets: ['provider', 'presets'] as const,
+  agentSkills: ['agent-skills'] as const,
   projects: (filter?: string) => ['projects', filter ?? 'all'] as const,
   project: (id: string) => ['projects', id] as const,
   workspaces: ['workspaces'] as const,
@@ -39,6 +41,7 @@ export const queryKeys = {
   automationRuns: (automationId: string) => ['automations', automationId, 'runs'] as const,
   templatePreview: (templateId: string) => ['templates', templateId, 'preview-spec'] as const,
   workingSpec: (id: string) => ['projects', id, 'working-spec'] as const,
+  artifact: (id: string) => ['projects', id, 'artifact'] as const,
   messages: (id: string) => ['projects', id, 'messages'] as const,
   runs: (id: string) => ['projects', id, 'runs'] as const,
   run: (id: string) => ['runs', id] as const,
@@ -64,6 +67,10 @@ export function useProviderStatus() {
 
 export function useProviderPresets() {
   return useQuery({ queryKey: queryKeys.providerPresets, queryFn: api.providerPresets, staleTime: 60_000, retry: 1 });
+}
+
+export function useAgentSkills() {
+  return useQuery({ queryKey: queryKeys.agentSkills, queryFn: api.getAgentSkills, staleTime: 60_000, retry: 1 });
 }
 
 export function useProjects(filter: 'all' | 'starred' = 'all', q = '', workspaceId?: string) {
@@ -244,7 +251,26 @@ export function useSaveWorkingSpec(projectId: string) {
     onSuccess: (_data, spec) => {
       client.setQueryData(queryKeys.workingSpec(projectId), spec);
       void client.invalidateQueries({ queryKey: queryKeys.versions(projectId) });
+      void client.invalidateQueries({ queryKey: queryKeys.artifact(projectId) });
     },
+  });
+}
+
+export function useProjectArtifact(projectId: string | undefined) {
+  return useQuery<ProjectArtifact | null>({
+    queryKey: queryKeys.artifact(projectId ?? 'missing'),
+    queryFn: async () => {
+      const response = await api.getProjectArtifact(projectId as string);
+      const artifactKind = response.artifactKind === 'code' ? 'code' : 'appspec';
+      return {
+        artifactKind,
+        spec: specFromResponse(response),
+        code: response.code ?? null,
+      };
+    },
+    enabled: Boolean(projectId),
+    staleTime: 1_000,
+    retry: 1,
   });
 }
 

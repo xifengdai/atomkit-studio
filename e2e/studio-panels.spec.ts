@@ -287,4 +287,50 @@ test.describe('Studio workspaces', () => {
       return body.data.length;
     }, { timeout: 45_000 }).toBe(0);
   });
+
+  test('Working Process stays pinned while chat scrolls and process links focus the run', async ({ page, request }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    const project = await createReadyCrm(request);
+    const secondRunId = await sendMessageAndWait(request, project.projectId, '把主题色改成绿色');
+    await openStudio(page, project.projectId, secondRunId);
+
+    const initialSummary = page.locator('.message-list .chat-message.agent-chat-message').filter({
+      hasText: 'Agent 团队已完成本次处理',
+    }).first();
+    const initialProcessButton = initialSummary.getByRole('button', { name: /查看该 Run 的 Agent 过程/ });
+    await expect(initialProcessButton).toBeVisible({ timeout: 30_000 });
+    await initialProcessButton.click();
+    await expect(page).toHaveURL(new RegExp(`run=${project.runId}`));
+    await expect(page.locator('.working-process .process-event').first()).toBeVisible({ timeout: 20_000 });
+
+    const sticky = await page.locator('.chat-scroll').evaluate((scroll) => {
+      const box = scroll.getBoundingClientRect();
+      scroll.scrollTop = scroll.scrollHeight;
+      const process = scroll.querySelector('.working-process')!.getBoundingClientRect();
+      return {
+        scrollable: scroll.scrollHeight > scroll.clientHeight,
+        scrollTop: scroll.scrollTop,
+        boxTop: box.top,
+        boxBottom: box.bottom,
+        processTop: process.top,
+        processBottom: process.bottom,
+      };
+    });
+    expect(sticky.scrollable).toBe(true);
+    expect(sticky.scrollTop).toBeGreaterThan(0);
+    // The sticky panel remains pinned at the top of the chat scroll area.
+    expect(sticky.processTop).toBeGreaterThanOrEqual(sticky.boxTop - 2);
+    expect(sticky.processTop).toBeLessThanOrEqual(sticky.boxTop + 24);
+    expect(sticky.processBottom).toBeLessThanOrEqual(sticky.boxBottom + 2);
+
+    // Collapse, then click a process link for the already-selected Run: the
+    // panel expands and the chat scrolls back to the top so the click has clear feedback.
+    await page.locator('.working-process .process-header > button').click();
+    await expect(page.locator('.working-process')).toHaveClass(/collapsed/);
+    await initialProcessButton.click();
+    await expect.poll(async () => page.locator('.chat-scroll').evaluate((el) => el.scrollTop)).toBeLessThan(30);
+    await expect(page.locator('.working-process')).not.toHaveClass(/collapsed/);
+    await expect(page.locator('.working-process')).toBeVisible();
+  });
 });

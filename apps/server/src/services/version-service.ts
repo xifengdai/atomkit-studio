@@ -12,6 +12,30 @@ import { appendEvent } from '../events/event-service.js';
 import { callChatCompletion, type ResolvedProvider } from './provider-service.js';
 import { redactProviderError } from './error-redaction.js';
 
+export interface CreateCodeArtifactInput {
+  kind: 'code';
+  files: Record<string, string>;
+  buildStatus: 'built' | 'failed';
+  buildLog?: string | null;
+  buildId?: string | null;
+}
+
+/** Parse persisted generated-code files defensively. */
+export function parseCodeFiles(raw: string | null | undefined): Record<string, string> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const files: Record<string, string> = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof value === 'string') files[key] = value;
+    }
+    return files;
+  } catch {
+    return {};
+  }
+}
+
 export interface CreateVersionInput {
   projectId: string;
   spec: AppSpec;
@@ -21,6 +45,7 @@ export interface CreateVersionInput {
   creatorDisplayName?: string;
   tag?: string;
   runId?: string;
+  artifact?: CreateCodeArtifactInput;
 }
 
 export async function listVersions(projectId: string): Promise<VersionSummary[]> {
@@ -78,6 +103,11 @@ export async function createVersion(input: CreateVersionInput): Promise<VersionS
       creatorDisplayName: input.creatorDisplayName,
       tag: input.tag,
       thumbnailJson: JSON.stringify({ kind: 'skeleton', value: `v${versionNumber}` }),
+      artifactKind: input.artifact?.kind ?? 'appspec',
+      codeFilesJson: input.artifact ? JSON.stringify(input.artifact.files) : null,
+      codeBuildStatus: input.artifact?.buildStatus ?? 'none',
+      codeBuildLog: input.artifact?.buildLog ?? null,
+      codeBuildId: input.artifact?.buildId ?? null,
     },
   });
 
@@ -92,7 +122,7 @@ export async function createVersion(input: CreateVersionInput): Promise<VersionS
       type: 'version.created',
       agent: 'alex',
       message: `Created immutable ${row.label} with deterministic change summary.`,
-      payload: { versionId: row.id, versionNumber: row.versionNumber, title: row.title },
+      payload: { versionId: row.id, versionNumber: row.versionNumber, title: row.title, artifactKind: row.artifactKind, codeBuildStatus: row.codeBuildStatus },
     });
   }
 
@@ -118,6 +148,15 @@ export async function restoreVersion(projectId: string, versionId: string): Prom
   const project = await prisma.project.findUnique({ where: { id: projectId } });
   if (!project) throw AppError.notFound('project_not_found', 'Project not found.');
   const spec = JSON.parse(source.specJson) as AppSpec;
+  const artifact = source.artifactKind === 'code'
+    ? {
+        kind: 'code' as const,
+        files: parseCodeFiles(source.codeFilesJson),
+        buildStatus: source.codeBuildStatus === 'built' ? 'built' as const : 'failed' as const,
+        buildLog: source.codeBuildLog,
+        buildId: source.codeBuildId,
+      }
+    : undefined;
   return createVersion({
     projectId,
     spec,
@@ -125,6 +164,7 @@ export async function restoreVersion(projectId: string, versionId: string): Prom
     intent: `Restore ${source.label}${source.title ? ` · ${source.title}` : ''}`,
     parentVersionId: project.currentVersionId,
     creatorDisplayName: 'Reviewer',
+    ...(artifact ? { artifact } : {}),
   });
 }
 

@@ -130,4 +130,25 @@ export const enRuntime: Dictionary = {
 
   // ── lib/provider.ts ────────────────────────────────────────────────────
   '正在检测…': 'Detecting…',
+
+  // ── runtime/Game2048.tsx (game2048 block) ─────────────────────────────
+  '2048 棋盘': '2048 board',
+  '空格': 'Empty',
+  '分数': 'Score',
+  '最高分': 'Best',
+  '重新开始': 'Restart',
+  '游戏结束': 'Game over',
+  '本局得分 {score}': 'Score {score}',
+  '再来一局': 'Play again',
+  '达成 2048！继续挑战更高分吧。': 'You reached 2048! Keep going for a higher score.',
+  '方向控制': 'Direction controls',
+  '向上移动': 'Move up',
+  '向下移动': 'Move down',
+  '向左移动': 'Move left',
+  '向右移动': 'Move right',
+  '方向键 / WASD 移动，相同数字会合并。': 'Use arrow keys / WASD to move; equal tiles merge.',
+
+  // ── Generated React/HTML code artifact iframe (PreviewPage / Studio / Public) ──
+  '生成代码预览': 'Generated code preview',
+  '生成代码应用': 'Generated code app',
 };

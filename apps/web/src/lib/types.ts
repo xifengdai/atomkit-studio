@@ -75,6 +75,7 @@ export interface Project {
   description?: string | null;
   initialPrompt?: string;
   templateId?: string | null;
+  templateSelected?: boolean;
   workspaceId?: string;
   status?: 'draft' | 'generating' | 'ready' | 'failed' | string;
   inputMode?: 'build' | 'plan' | string;
@@ -296,6 +297,8 @@ export interface VersionSummary {
   source: 'initial' | 'import' | 'chat' | 'theme' | 'restore' | 'remix' | 'manual' | string;
   parentVersionId?: ID | null;
   restorable: boolean;
+  artifactKind?: 'appspec' | 'code' | string;
+  codeBuildStatus?: 'none' | 'built' | 'failed' | string;
   createdAt: string;
   spec?: AppSpec;
 }
@@ -338,6 +341,51 @@ export interface PublishCheckReport {
   status?: 'unpublished' | 'live' | 'update_available' | string;
   publicUrl?: string;
   publishedSite?: PublishInfo | null;
+}
+
+export interface CodeArtifactInfo {
+  versionId?: string;
+  versionLabel?: string;
+  buildStatus: 'none' | 'built' | 'failed' | string;
+  buildLog?: string | null;
+  buildId?: string | null;
+  files: string[];
+  previewUrl: string;
+}
+
+export interface AgentSkillMount {
+  id: string;
+  source: string;
+  installed: boolean;
+  description: string;
+  characters: number;
+}
+
+export interface AgentSkillEntry {
+  agent: string;
+  displayName: string;
+  skills: AgentSkillMount[];
+}
+
+export interface AgentSkillsPayload {
+  source: string;
+  advisory: string;
+  agents: AgentSkillEntry[];
+}
+
+export interface ProjectArtifact {
+  artifactKind: 'appspec' | 'code' | string;
+  spec: AppSpec | null;
+  code: CodeArtifactInfo | null;
+}
+
+export interface PublicSitePayload {
+  site?: PublishInfo;
+  spec: AppSpec;
+  version?: { id: string; versionNumber: number; label: string };
+  artifactKind?: 'appspec' | 'code' | string;
+  code?: CodeArtifactInfo | null;
+  publishedVersionId?: string;
 }
 
 export interface PublishInfo {

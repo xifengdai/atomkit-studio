@@ -60,6 +60,7 @@ export function ChatPanel({
   const respondMutation = useRespondInteraction(projectId);
   const stopMutation = useStopRun(stopRunId);
   const [draft, setDraft] = useState('');
+  const [processFocusSignal, setProcessFocusSignal] = useState(0);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const messages = useMemo<Message[]>(() => {
@@ -133,7 +134,7 @@ export function ChatPanel({
           </div>
         )}
 
-        <WorkingProcess key={activeRun?.id ?? 'no-run'} run={activeRun} events={events} />
+        <WorkingProcess key={activeRun?.id ?? 'no-run'} run={activeRun} events={events} focusSignal={processFocusSignal} />
 
         <div className="message-list">
           {messages.length === 0 && !messagesQuery.isLoading && (
@@ -164,7 +165,11 @@ export function ChatPanel({
                     <button
                       type="button"
                       className="chat-process-link"
-                      onClick={() => onSelectRun(transcriptRunId)}
+                      onClick={() => {
+                        onSelectRun(transcriptRunId);
+                        setProcessFocusSignal((value) => value + 1);
+                        scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
                     >
                       <Users size={12} />
                       {t('查看该 Run 的 Agent 过程')}

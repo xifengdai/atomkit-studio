@@ -147,6 +147,10 @@ export const enStudio: Dictionary = {
   // ── studio/CodeWorkspace.tsx ────────────────────────────────────────────
   '文件内容已复制': 'File content copied',
   'AppSpec JSON 已导出': 'AppSpec JSON exported',
+  '项目源码 JSON 已导出': 'Project source JSON exported',
+  '选择文件以查看生成的源码': 'Select a file to inspect generated source',
+  '以下为当前版本真实生成的 React/HTML 源码（index.html、src/**），由模型生成并在 npm 沙箱中构建后用于预览与发布。':
+    'These are the actual React/HTML source files generated for the current version (index.html, src/**), built in the npm sandbox for preview and publishing.',
   '搜索文件': 'Search files',
   '没有匹配文件': 'No matching files',
   '关闭 {path}': 'Close {path}',
@@ -349,4 +353,8 @@ export const enStudio: Dictionary = {
   '摘要就绪': 'summary ready',
   '摘要生成中': 'Generating summary',
   '摘要失败': 'Summary failed',
+  // Free-prompt pending preview (no template selected)
+  '美好即将展现': 'Something beautiful is on its way',
+  '正在按你的需求生成应用，请稍候…': 'Generating your app from your requirements. Please wait…',
+  '本次生成尚未完成，可在对话区查看原因并重试。': 'This generation did not finish. Check the chat for details and try again.',
 };

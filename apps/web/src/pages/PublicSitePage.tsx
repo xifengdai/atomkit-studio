@@ -8,6 +8,7 @@ import { AppRuntime } from '../runtime/AppRuntime';
 import { useToast } from '../components/Toast';
 import { Spinner } from '../components/ui';
 import { useT } from '../i18n';
+import { GENERATED_CODE_IFRAME_SANDBOX, generatedCodePreviewUrlFromPublic } from '../lib/code-artifact';
 
 export function PublicSitePage() {
   const { slug = '' } = useParams();
@@ -22,6 +23,7 @@ export function PublicSitePage() {
     retry: false,
   });
   const spec = specFromResponse(siteQuery.data);
+  const codePreviewUrl = generatedCodePreviewUrlFromPublic(siteQuery.data);
 
   const remixMutation = useMutation({
     mutationFn: () => api.remixSite(slug, { copyData: true }),
@@ -45,7 +47,7 @@ export function PublicSitePage() {
     return <div className="public-loading"><Spinner size={28} /><span>{t('正在加载公开应用…')}</span></div>;
   }
 
-  if (siteQuery.isError || !spec) {
+  if (siteQuery.isError || (!spec && !codePreviewUrl)) {
     return (
       <div className="public-not-found">
         <AlertTriangle size={34} />
@@ -70,7 +72,18 @@ export function PublicSitePage() {
         </button>
       </header>
       <main className="public-runtime-main">
-        <AppRuntime spec={spec} scope={{ kind: 'public', slug }} />
+        {codePreviewUrl ? (
+          <iframe
+            key={codePreviewUrl}
+            className="generated-code-frame"
+            data-testid="generated-code-frame"
+            src={codePreviewUrl}
+            title={t('生成代码应用')}
+            sandbox={GENERATED_CODE_IFRAME_SANDBOX}
+          />
+        ) : (
+          spec && <AppRuntime spec={spec} scope={{ kind: 'public', slug }} />
+        )}
       </main>
     </div>
   );

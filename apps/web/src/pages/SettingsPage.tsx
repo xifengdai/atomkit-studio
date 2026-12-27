@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { Cpu, KeyRound, PlugZap, ShieldCheck, User, CheckCircle2, XCircle, Loader2, Languages } from 'lucide-react';
+import { Cpu, KeyRound, PlugZap, ShieldCheck, User, CheckCircle2, XCircle, Loader2, Languages, Sparkles } from 'lucide-react';
 import { api } from '../lib/api';
-import { useProviderPresets, useProviderStatus } from '../lib/queries';
+import { useAgentSkills, useProviderPresets, useProviderStatus } from '../lib/queries';
+import { PROCESS_ROLE_LABELS } from '../studio/event-labels';
 import { useToast } from '../components/Toast';
 import { Badge, StateView } from '../components/ui';
 import type { ProviderTestResult } from '../lib/types';
@@ -52,6 +53,7 @@ export function SettingsPage() {
   const { t, language, setLanguage } = useI18n();
   const statusQuery = useProviderStatus();
   const presetsQuery = useProviderPresets();
+  const skillsQuery = useAgentSkills();
   const provider = statusQuery.data;
 
   const [kind, setKind] = useState('ark-agent-plan');
@@ -148,6 +150,31 @@ export function SettingsPage() {
               English
             </button>
           </div>
+        </section>
+
+        <section className="panel settings-panel" data-testid="agent-skills-panel">
+          <div className="panel-heading">
+            <h2><Sparkles size={18} /> {t('Agent 技能挂载')}</h2>
+            {skillsQuery.data?.source && <Badge tone="neutral">{skillsQuery.data.source}</Badge>}
+          </div>
+          <p className="security-note">{t('每个 Agent 在模型调用中预挂载对应技能指导；技能脚本不会在服务端执行。')}</p>
+          <StateView loading={skillsQuery.isLoading} error={skillsQuery.error} onRetry={() => void skillsQuery.refetch()}>
+            <div className="agent-skill-list">
+              {(skillsQuery.data?.agents ?? []).map((entry) => (
+                <div key={entry.agent} className="agent-skill-row">
+                  <strong>{t(PROCESS_ROLE_LABELS[entry.agent] ?? entry.displayName)}</strong>
+                  <div className="agent-skill-chips">
+                    {entry.skills.map((skill) => (
+                      <span key={skill.id} className={`agent-skill-chip${skill.installed ? '' : ' is-missing'}`} title={skill.description}>
+                        <code>{skill.id}</code>
+                        {!skill.installed && <em>{t('未安装')}</em>}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </StateView>
         </section>
 
         <section className="panel settings-panel provider-status-panel">

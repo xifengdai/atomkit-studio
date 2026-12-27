@@ -110,6 +110,8 @@ export function filterFileTree(nodes: FileNode[], query: string): FileNode[] {
 export function languageForPath(path: string): string {
   if (path.endsWith('.json')) return 'json';
   if (path.endsWith('.ts') || path.endsWith('.tsx')) return 'typescript';
+  if (path.endsWith('.js') || path.endsWith('.jsx')) return 'javascript';
+  if (path.endsWith('.html')) return 'html';
   if (path.endsWith('.css')) return 'css';
   if (path.endsWith('.sql')) return 'sql';
   if (path.endsWith('.md')) return 'markdown';

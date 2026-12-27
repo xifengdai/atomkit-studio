@@ -35,6 +35,8 @@ import {
 interface WorkingProcessProps {
   run?: Run | null;
   events: AgentEvent[];
+  /** Bumped when a chat card's "view Agent process" link is clicked. */
+  focusSignal?: number;
 }
 
 function roleLabel(role: string | null | undefined): string {
@@ -57,9 +59,13 @@ function statusTone(status?: string): 'neutral' | 'success' | 'warning' | 'dange
   return 'primary';
 }
 
-export function WorkingProcess({ run, events }: WorkingProcessProps) {
+export function WorkingProcess({ run, events, focusSignal = 0 }: WorkingProcessProps) {
   const t = useT();
   const [collapsed, setCollapsed] = useState(false);
+
+  useEffect(() => {
+    if (focusSignal > 0) setCollapsed(false);
+  }, [focusSignal]);
   const [tab, setTab] = useState<'activity' | 'messages' | 'reviews'>('activity');
   const runId = run?.id;
   const runIsLive = isActiveRunStatus(run?.status);

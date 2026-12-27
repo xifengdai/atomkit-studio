@@ -24,6 +24,8 @@ export interface ProjectDTO {
   name: string;
   prompt: string;
   templateId: string | null;
+  /** True when the caller explicitly picked a template; false means free-prompt generation. */
+  templateSelected: boolean;
   teamMode: boolean;
   inputMode: 'build' | 'plan';
   slug: string | null;

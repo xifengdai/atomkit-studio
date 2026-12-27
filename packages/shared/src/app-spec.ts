@@ -27,6 +27,7 @@ export const BLOCK_TYPES = [
   'cta',
   'footer',
   'richText',
+  'game2048',
 ] as const;
 
 export type BlockType = (typeof BLOCK_TYPES)[number];
@@ -253,6 +254,26 @@ export function validateAppSpec(input: unknown): SpecValidationResult {
   const slugs = new Set<string>();
   const entityNames = new Set<string>();
   const blockIds = new Set<string>();
+  const pendingLinkChecks: Array<{ path: string; pageId?: string; anchorId?: string }> = [];
+
+  const inspectLink = (value: unknown, linkPath: string): void => {
+    const record = asRecord(value);
+    if (!record) return;
+    const pageId = typeof record.pageId === 'string' ? record.pageId : '';
+    if (pageId) pendingLinkChecks.push({ path: `${linkPath}.pageId`, pageId });
+    let href = typeof record.href === 'string' ? record.href : '';
+    const action = asRecord(record.action);
+    if (!href && action) {
+      const actionType = typeof action.type === 'string' ? action.type : '';
+      const target = typeof action.target === 'string' ? action.target : '';
+      if ((actionType === 'anchor' || actionType === 'scroll' || actionType === 'scrollTo') && target) {
+        href = target.startsWith('#') ? target : `#${target}`;
+      }
+    }
+    if (href.startsWith('#') && href.length > 1) {
+      pendingLinkChecks.push({ path: `${linkPath}.href`, anchorId: href.slice(1) });
+    }
+  };
 
   for (const [pageIndex, page] of spec.pages.entries()) {
     if (pageIds.has(page.id)) errors.push({ path: `pages.${pageIndex}.id`, message: `Duplicate page id: ${page.id}`, severity: 'error' });
@@ -275,6 +296,27 @@ export function validateAppSpec(input: unknown): SpecValidationResult {
         }
       }
 
+      if (block.type === 'hero') {
+        inspectLink(record.primaryCta, `${blockPath}.primaryCta`);
+        inspectLink(record.secondaryCta, `${blockPath}.secondaryCta`);
+      }
+      if (block.type === 'cta') inspectLink(record.button, `${blockPath}.button`);
+      if (block.type === 'footer' || block.type === 'navbar') {
+        if (Array.isArray(record.links)) {
+          record.links.forEach((link, linkIndex) => inspectLink(link, `${blockPath}.links.${linkIndex}`));
+        }
+      }
+      const legacyPageFields: Array<[string, string]> = [
+        ['primaryCtaPageId', 'primaryCta'],
+        ['secondaryCtaPageId', 'secondaryCta'],
+        ['targetPageId', 'button'],
+        ['ctaPageId', 'cta'],
+      ];
+      for (const [field] of legacyPageFields) {
+        const value = record[field];
+        if (typeof value === 'string' && value) pendingLinkChecks.push({ path: `${blockPath}.${field}`, pageId: value });
+      }
+
       if (block.type === 'features') {
         const items = asRecord(record)?.items;
         if (!Array.isArray(items) || items.length === 0) warnings.push({ path: blockPath, message: 'Features block has no items', severity: 'warning' });
@@ -283,6 +325,15 @@ export function validateAppSpec(input: unknown): SpecValidationResult {
         const items = asRecord(record)?.items;
         if (!Array.isArray(items) || items.length === 0) warnings.push({ path: blockPath, message: 'FAQ block has no items', severity: 'warning' });
       }
+    }
+  }
+
+  for (const link of pendingLinkChecks) {
+    if (link.pageId && !pageIds.has(link.pageId)) {
+      errors.push({ path: link.path, message: `Link points to missing page: ${link.pageId}`, severity: 'error' });
+    }
+    if (link.anchorId && !blockIds.has(link.anchorId)) {
+      errors.push({ path: link.path, message: `Link anchor #${link.anchorId} does not match any block id`, severity: 'error' });
     }
   }
 

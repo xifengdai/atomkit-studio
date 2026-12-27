@@ -41,16 +41,49 @@ function safeRunError(run: AgentRun): string {
   return redactFilesystemPaths(run.error ?? run.currentStep ?? '未知错误').slice(0, 500);
 }
 
-function buildRunSummary(run: AgentRun, agentMessageCount: number, version: VersionEventPayload | undefined): string {
+function cleanAgentReply(raw: string | null | undefined): string {
+  if (!raw) return '';
+  return raw
+    .replace(/\s*No AppSpec or immutable version was changed for this request\.\s*$/i, '')
+    .replace(/\s*No generated code files or immutable version were changed for this request\.\s*$/i, '')
+    .trim()
+    .slice(0, 800);
+}
+
+interface RunSummaryContext {
+  artifactKind: 'appspec' | 'code';
+  latestAgentReply?: string;
+  verificationMessage?: string;
+}
+
+function buildRunSummary(
+  run: AgentRun,
+  agentMessageCount: number,
+  version: VersionEventPayload | undefined,
+  context: RunSummaryContext,
+): string {
   const processHint = `本次运行已持久化 ${agentMessageCount} 条 Agent 消息；点击“查看该 Run 的 Agent 过程”可切换到对应运行的步骤、Agent 消息与评审记录标签页。`;
+  const verificationLine = context.verificationMessage?.trim();
   if (run.status === 'succeeded') {
     if (version?.versionNumber) {
-      return `Agent 团队已完成本次处理，并保存不可变版本 v${version.versionNumber}。\n${processHint}`;
+      return `Agent 团队已完成本次处理，并保存不可变版本 v${version.versionNumber}。${verificationLine ? `\n${verificationLine}` : ''}\n${processHint}`;
     }
     if (run.currentStep && /v\d+\s+ready/i.test(run.currentStep)) {
-      return `Agent 团队已完成本次处理：${run.currentStep}。\n${processHint}`;
+      return `Agent 团队已完成本次处理：${run.currentStep}。${verificationLine ? `\n${verificationLine}` : ''}\n${processHint}`;
     }
-    return `本次对话已处理完成，未检测到需要写入 AppSpec 的语义修改，因此没有创建新版本。\n${processHint}`;
+    const reply = cleanAgentReply(context.latestAgentReply);
+    // Surface a conversational/model explanation in the main chat instead of a
+    // generic no-op line; the deterministic English no-op sentence keeps the
+    // localized generic wording.
+    if (reply && !/No compatible AppSpec change was detected/i.test(reply)) {
+      const withVerification = verificationLine && !reply.includes(verificationLine) ? `${reply}\n${verificationLine}` : reply;
+      return `${withVerification}\n${processHint}`;
+    }
+    if (verificationLine) return `${verificationLine}\n${processHint}`;
+    const generic = context.artifactKind === 'code'
+      ? '本次对话已处理完成，未修改或重建生成代码，因此没有创建新版本。'
+      : '本次对话已处理完成，未检测到需要写入 AppSpec 的语义修改，因此没有创建新版本。';
+    return `${generic}\n${processHint}`;
   }
   if (run.status === 'failed') {
     return `这次 Agent Run 未成功完成：${safeRunError(run)}。\n此前保存的版本和业务数据仍然保留；你可以调整描述后重新发送。`;
@@ -68,6 +101,7 @@ function runToTranscriptMessage(
   run: AgentRun,
   agentMessageCount: number,
   version: VersionEventPayload | undefined,
+  context: RunSummaryContext,
 ): TranscriptMessage {
   const author = runAuthor(run);
   return {
@@ -78,7 +112,7 @@ function runToTranscriptMessage(
     agentRole: author,
     clientMessageId: null,
     kind: 'run-summary',
-    content: buildRunSummary(run, agentMessageCount, version),
+    content: buildRunSummary(run, agentMessageCount, version, context),
     metadata: {
       kind: 'run-summary',
       runId: run.id,
@@ -86,6 +120,7 @@ function runToTranscriptMessage(
       orchestrationMode: run.orchestrationMode,
       generatorMode: run.generatorMode,
       agentMessageCount,
+      artifactKind: context.artifactKind,
       version: version ?? null,
       processAvailable: true,
     },
@@ -105,34 +140,68 @@ function compareTranscriptMessages(left: TranscriptMessage, right: TranscriptMes
 }
 
 export async function listProjectTranscript(projectId: string): Promise<TranscriptMessage[]> {
-  const [messageRowsDesc, runRowsDesc, agentCounts] = await Promise.all([
+  const [messageRowsDesc, runRowsDesc, agentCounts, project] = await Promise.all([
     prisma.message.findMany({ where: { projectId }, orderBy: { createdAt: 'desc' }, take: 200 }),
     prisma.agentRun.findMany({ where: { projectId }, orderBy: { createdAt: 'desc' }, take: 100 }),
     prisma.agentMessage.groupBy({ by: ['runId'], where: { run: { projectId } }, _count: { _all: true } }),
+    prisma.project.findUnique({ where: { id: projectId }, select: { currentVersionId: true } }),
   ]);
 
   const messageRows = [...messageRowsDesc].reverse();
   const runs = [...runRowsDesc].reverse();
   const runIds = runs.map((run) => run.id);
-  const versionEvents = runIds.length > 0
-    ? await prisma.agentEvent.findMany({
-      where: { runId: { in: runIds }, type: 'version.created' },
-      orderBy: { sequence: 'desc' },
-      take: 500,
-    })
-    : [];
+  const [runEvents, currentVersion, agentReplies] = await Promise.all([
+    runIds.length > 0
+      ? prisma.agentEvent.findMany({
+        where: {
+          runId: { in: runIds },
+          type: { in: ['version.created', 'preview.verified', 'preview.failed'] },
+        },
+        orderBy: { sequence: 'desc' },
+        take: 1000,
+      })
+      : Promise.resolve([]),
+    project?.currentVersionId
+      ? prisma.appVersion.findUnique({ where: { id: project.currentVersionId }, select: { artifactKind: true } })
+      : Promise.resolve(null),
+    runIds.length > 0
+      ? prisma.agentMessage.findMany({
+        where: { runId: { in: runIds }, fromAgent: { not: 'system' }, kind: { in: ['decision', 'message'] } },
+        orderBy: { sequence: 'desc' },
+        take: 500,
+      })
+      : Promise.resolve([]),
+  ]);
 
   const countsByRun = new Map(agentCounts.map((row) => [row.runId, row._count._all]));
   const versionByRun = new Map<string, VersionEventPayload>();
-  for (const event of versionEvents) {
-    if (!versionByRun.has(event.runId)) versionByRun.set(event.runId, parsePayload(event.payloadJson));
+  const verificationByRun = new Map<string, string>();
+  for (const event of runEvents) {
+    if (event.type === 'version.created' && !versionByRun.has(event.runId)) {
+      versionByRun.set(event.runId, parsePayload(event.payloadJson));
+    }
+    if ((event.type === 'preview.verified' || event.type === 'preview.failed') && !verificationByRun.has(event.runId)) {
+      if (event.message?.trim()) verificationByRun.set(event.runId, event.message.trim());
+    }
   }
+  const replyByRun = new Map<string, string>();
+  for (const message of agentReplies) {
+    if (!replyByRun.has(message.runId) && message.content?.trim()) {
+      replyByRun.set(message.runId, message.content);
+    }
+  }
+  const artifactKind: 'appspec' | 'code' = currentVersion?.artifactKind === 'code' ? 'code' : 'appspec';
 
   const rawMessages = messageRows.map(messageToDTO);
   const runSummaries = runs.map((run) => runToTranscriptMessage(
     run,
     countsByRun.get(run.id) ?? 0,
     versionByRun.get(run.id),
+    {
+      artifactKind,
+      ...(replyByRun.has(run.id) ? { latestAgentReply: replyByRun.get(run.id) } : {}),
+      ...(verificationByRun.has(run.id) ? { verificationMessage: verificationByRun.get(run.id) } : {}),
+    },
   ));
 
   return [...rawMessages, ...runSummaries].sort(compareTranscriptMessages);

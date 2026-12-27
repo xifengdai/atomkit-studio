@@ -15,6 +15,8 @@
 
 > 2026-12-26 第六轮（真实 Model Brain 接通修复 + 运行时 AI Assist 切片）追加：配置服务端 `ARK_API_KEY` 后定位「对话仍是预设文案」三层根因（旧 8899 进程显式空 Key + `MULTI_AGENT_MODE=deterministic` 压制 dotenv 注入；设置页浏览器 Key 仅用于 `/provider/test` 连通测试、不随 Run 发送；`ark-code-latest` 隐藏推理 token 占满小 `max_tokens` 导致 HTTP 200 但 `content` 为空、一次失败即永久降级），以通用 `ChatRequestDTO.disableReasoning` 意图映射 Ark 专属 `thinking:{type:'disabled'}`，并给 Brain 调用加 1200 token 地板与一次 2400 扩容重试；真实 Team Run 全程 `multi-agent-real`、零降级消息。该修复作为独立本地提交 `abfac71` 落在 `0d4f12a` 之上（未 push、仓库无 remote）。随后按用户选定范围新增**生成应用内可选 AI 动作**（记录摘要 / 智能分类 / 应用内助手）：shared 确定性派生动作白名单（`AppSpec.ai` 可关，旧 Spec 默认开），服务端三个代理端点（项目态 status/actions + 公开 `/p` actions），内存固定窗口配额（项目 200 次/日 + 120k tokens/日；公开每站点 100 次/日 + 每 IP 20 次/小时，IP 仅存 sha256+进程随机盐哈希），浏览器伪造 Key/BaseURL 被 Zod strip，远程模型任何失败都静默降级到确定性本地引擎；前端在 RecordForm/编辑 Modal 字段旁渲染「✨ AI 摘要 / AI 智能分类」（跨字段读源，采用只写表单 state、保存仍走原校验与记录 API），并以 Portal 挂载右下角 AI 助手抽屉（仅 `/preview/:id` 与 `/p/:slug` 独立运行时显示）。最终 **276/276 Vitest（26 个文件）**、**35/35 Playwright（12 个 spec，约 1.2 分钟）**、`pnpm typecheck`（5 个 TS 工程）与 `pnpm build` 全绿（web 产物 `index-CgWs9RWM.js`），另在 8899 运行的真实 Ark 服务上对三类动作完成只读/低耗冒烟，均返回 `engine:"model"` 且配额扣减正确。运行时 AI 全部代码（20 个文件）与本文档更新**截至记录时仍在工作树未提交**（用户选择先本地试用再决定提交方式）；详见 [§3.4.8](#348-2026-12-26-真实-model-brain-接通修复与运行时-ai-assist-切片)。
 
+> 2026-12-27 需求驱动生成 + React/HTML 代码沙箱追加：线上测试「请使用 React 生成一个可直接运行的 2048 小游戏…」时，`detectTemplate` 无 2048/游戏关键词且无游戏模板，全 0 分回退 `landing`（Nova 发布页）；`createTemplateSpec` 对未知模板也同样回退 `landingSpec`；模型只写协商文案不改 AppSpec，最终 v1 保存为 Nova。随后完成两件事：①**需求 → AppSpec**：shared 需求合成（2048/数字合并类 prompt 直接生成可玩的 `game2048` AppSpec，含按 prompt 派生的玩法特性、分数实体与页面），并新增 `appspec-generator.ts` 模型驱动初始/编辑生成（严格 Zod+语义校验、ID/实体绑定归一、规模上限与字符串裁剪、一次纠错重试、确定性回退与脱敏原因、`spec.generated`/`spec.generation.fallback` 事件与 token 记账），接入单 Agent 与多 Agent 的 initial/edit Run；②**需求 → React/HTML 代码 + npm 构建沙箱**：显式 React/HTML/JS/游戏需求走 `code-generator.ts`（模型输出受限源码文件；离线 2048 回退为确定性 React 2048 源码），`code-sandbox-service.ts` 在临时工作区以固定受信 `package.json`/`vite.config.mjs`、本地离线 `node_modules`、净化环境与超时/体积上限运行 `npm run build`，构建产物内联为单 HTML 并以严格 CSP（`script-src 'unsafe-inline'`、`connect-src 'none'`）在无同源权限的 sandboxed iframe 中预览；预览页、Studio、公开 `/p/:slug`、版本恢复与 Remix 全部接入 `artifactKind`/代码构建元数据。门禁：`pnpm typecheck`（含 server 测试与 E2E TS）通过、**339/339 Vitest（34 文件）**、`pnpm build`（web `index-DWbuBTF-.js`）、**42/42 Playwright（15 spec，1.2 分钟）**；8899 真实 Ark Key 冒烟：2048 prompt 由模型生成 4 个源码文件并在沙箱构建成功（`code.generated source=model`）、发布后 `/api/public/sites/:slug/code/index.html` 返回 200，读书笔记 prompt 由模型生成 `读书笔记` AppSpec（Book 实体）并成功保存 v1。详见 [§3.4.9](#349-2026-12-27-需求--appspec-模型生成与-reacthtml-代码-npm-构建沙箱)。
+
 ---
 
 ## 1. 完成定义（Definition of Done）
@@ -1124,6 +1126,58 @@ Agent 事件标题、固定 brain 消息、Run 状态、编排模式、评审结
 4. 远程模型失败、超时或返回越界分类值时静默降级本地引擎，前端仅显示引擎标记，不暴露 Provider 错误细节；模型仍不生成/改写 AppSpec，浏览器 BYOK 仍未接入 Run。
 5. 运行时 AI 切片代码与本节文档在记录时**尚未 commit**（用户选择先在本地 8899/隧道体验后再决定提交方式）；`abfac71` 的 Brain 修复已提交但同样未 push，仓库仍无 remote。
 
+#### 3.4.9 2026-12-27 需求 → AppSpec 模型生成与 React/HTML 代码 npm 构建沙箱
+
+**A. 问题与根因**
+
+线上测试输入「请使用 React 生成一个可直接运行的 2048 小游戏，支持方向键移动、相同数字合并、分数统计和重新开始，并提供可交互的预览。」后，Run 成功并保存 v1，但预览是 Nova 发布页。排查：`generator.ts` 的 `detectTemplate` 仅包含 5 个模板关键词且没有游戏/2048 模板，prompt 命中 0 分 → 默认 `landing`；`createTemplateSpec` 对未知 templateId 也回退 `landingSpec`；`project-creation-service` 在创建期写入 baseline `workingSpecJson`；orchestrator 初始 Run 仅沿用 baseline（`applyChatEdit` 只在 edit 模式使用），模型只写协商文案；因此 Nova AppSpec 一路通过校验并成为 v1。根因是「需求 → 规格」只做了关键词选模板，没有真正的需求驱动生成，也没有任意 React/HTML 代码产物与构建沙箱。
+
+**B. 需求 → AppSpec：确定性合成 + 模型驱动生成/编辑**
+
+- `packages/shared/src/demand-synthesis.ts` + `generator.ts`：`detectDemandKind` 识别 2048/数字合并玩法，`synthesizeDemandSpec` 按 prompt 中明确提到的能力（方向键移动/相同数字合并/分数统计/重新开始）生成 `features` 与 `Score` 实体、表单表格和 `game2048` 运行时区块（无 preset 模板可回退）；未知 templateId 不再覆盖 prompt 分析，explicit known template 仍优先。`BLOCK_TYPES` 新增 `game2048`，Web `Game2048.tsx` + `lib/game2048.ts`（纯合并/移动/生成/终局逻辑与 10 条单测）与既有运行时 AI 回退相关派生协同工作。
+- `apps/server/src/agents/appspec-generator.ts`：初始生成（返回完整 AppSpec）与编辑（返回 `{changed, reply, operations, spec}`）双通道；严格复用 `AppSpecSchema` + `validateAppSpec`，做安全归一（缺失 page/block id、`entity`→`entityName`、默认 schemaVersion/description/theme）、规模上限（8 页 / 每页 24 区块 / 80 区块 / 12 实体 / 每实体 24 字段 / 30 选项）、递归字符串裁剪（4000 字符）、响应大小上限（80k 字符）；首次失败带纠错提示重试一次（4200→6000 tokens、`disableReasoning:true`、60s 超时）；任何 provider/JSON/schema/语义失败均回退确定性结果并记录脱敏 `fallbackReason`；输出 token 计入 Run。`orchestrator.ts` 在单 Agent 与多 Agent 的 initial/edit 路径统一接入，记录 `spec.generated` / `spec.generation.fallback` 事件，并将模型 spec 的 `specSource/specModel` 写入 Alex 消息/提案 payload；初始模型 spec 替换 baseline 后清理旧实体种子记录。
+- 行为：模型对普通需求生成结构化 AppSpec（页面/实体/字段/主题按 prompt），编辑时可整体重写/局部更新并保留未涉及部分；模型不可用/非法 JSON 时现有确定性模板/`applyChatEdit` 继续兜底；模型 `changed:false` 但确定性规则能识别出主题/文案改动时以确定性修改为准。
+
+**C. 需求 → React/HTML 代码 + npm 构建沙箱**
+
+- `apps/server/src/agents/code-generator.ts`：`detectCodeRequest` 识别显式 React/HTML/JS/CSS/游戏/2048/计算器/动画等需求；模型返回受限 JSON `{name, files}`（仅 `index.html` 与 `src/**/*.{ts,tsx,js,jsx,css}`，禁止 package/config/dotfile、禁止外部网络/远程资源、仅 react/react-dom），带一次纠错重试与脱敏回退；离线/模型失败时对 2048 需求返回确定性 React 2048 源码（`code-templates/react-2048.ts`：方向键/WASD/按钮移动、合并、分数/最高分、重新开始、终局/达成 2048 状态、localStorage 保护、390px 响应式）。代码编辑 `generateEditedCodeFiles` 在模型可用时返回完整更新文件集，失败/离线保持当前版本不变并在聊天中说明。
+- `apps/server/src/services/code-sandbox-service.ts`：仅接受白名单文本文件（每文件 120k 字符、总计 500k、≤40 文件、必须含 `index.html`）；在 `data/code-builds/<buildId>/source` 临时工作区写入源码与固定受信 `package.json`/`vite.config.mjs`（React 19 + Vite 7 + fixed build 脚本、`base:'./'`、单 chunk、资源内联），symlink 本地 `apps/web/node_modules` 后以净化环境（仅 PATH/HOME/CI/offline flags）执行 `npm run build`，60s 硬超时、输出上限 16k、构建后校验 dist（≤120 文件 / ≤8MB）；把 JS/CSS 内联进 `index.html` 并移除外部资源引用，保存 manifest；任何失败清理工作区并返回受限日志（敏感路径脱敏）。服务端仅静态返回构建产物，绝不执行生成代码。
+- 持久化与路由：Prisma `AppVersion` 增加 `artifactKind/codeFilesJson/codeBuildStatus/codeBuildLog/codeBuildId`；`createVersion` 支持 code artifact，`restoreVersion` 与公开 Remix 复制 artifact；新增 `GET /api/projects/:id/artifact`（appspec/code 视图 + code preview URL/文件清单）、`GET /api/projects/:id/code-preview/*`、`GET /api/public/sites/:slug/code/*`，所有代码响应带 `Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'`、`nosniff`、`Referrer-Policy: no-referrer`；`/api/public/sites/:slug` 返回 `artifactKind` 与 code 预览信息；发布检查对 code 版本校验构建成功。
+- 生成编排：orchestrator 初始 Run 对显式代码/游戏需求先尝试代码生成与沙箱构建；成功则创建 `artifactKind:'code'` 版本并记录 `code.generated`（或 `code.generation.fallback` / `code.build.failed`）；代码生成无结果或构建失败则回退 AppSpec 模型生成/确定性 baseline。代码项目的后续聊天编辑走代码模型编辑+重建，离线时保持当前代码版本不变，避免被 AppSpec patch 覆盖。
+- 前端：新增 `useProjectArtifact` 与 `lib/code-artifact.ts`；`PreviewPage`、Studio `PreviewPane`、`PublicSitePage` 在 code 场景以 `sandbox="allow-scripts allow-forms allow-modals allow-popups"`（无 `allow-same-origin`）iframe 渲染构建产物，AppSpec 场景保持原通用 Runtime；Studio 隐藏代码项目的页面选择/可视化编辑，运行流与恢复后同步 invalidate artifact 查询；新增 `生成代码预览/生成代码应用` 英文词条与 `code.generated/code.generation.fallback/code.build.failed` Run 事件标签/中文展示。
+
+**D. 验证证据**
+
+- 新增测试：`appspec-generator.test.ts`（15：JSON 提取、归一/上限/未知区块/悬挂实体拒绝、模型成功/一次纠错/超限与错误回退/脱敏/编辑成功/确定性回退/对话不变/同构 no-op）、`apps/server/test/appspec-generation.test.ts`（3：stub fetch 走真实 orchestrator 的初始模型 AppSpec、编辑模型 patch、非法 JSON 回退事件与种子清理）、`code-generator.test.ts`（9）、`code-sandbox-service.test.ts`（5：白名单/路径逃逸拒绝、真实 npm 沙箱构建 2048 与损坏代码失败）、`apps/server/test/code-artifact.test.ts`（3：离线 2048 构建→预览 CSP→编辑不变→发布→Remix；模型代码构建；构建失败回退 AppSpec）；`shared.test.ts` 增加需求合成 4 条；`e2e/game2048.spec.ts` 重写为 iframe 真实交互（方向键/按钮/重新开始、Studio 预览与公开 `/p/:slug`）。
+- 全量门禁：`pnpm typecheck`（5 个 TS 工程）退出 0；**Vitest 339/339，34 文件，12.83s**；`pnpm build` 成功（Web `index-DWbuBTF-.js`）；**Playwright 42/42，15 spec，1.2 分钟（E2E_PORT=8901，独立 `/tmp/atomkit-playwright.db`）**。E2E 使用真实沙箱构建（每项目约 0.7s），不使用外部网络。
+- 修复代码应用未变更编辑的聊天摘要：`chat-transcript-service` 原先对无版本 Run 固定输出「未检测到需要写入 AppSpec 的语义修改」，即使代码项目模型已给出实际回复；现在优先展示最近 Agent 决策/消息正文（去除英文 no-op 尾注），代码项目使用代码语义兜底文案，`completeUnchangedEditRun` 使用 `No generated code files…` 尾注与 `No generated code change needed` 步骤；新增集成测试覆盖对话式未变更回复与模型代码修改重建 v2。全量 339/339 Vitest。
+- Studio 对话体验修复：`WorkingProcess` 改为在 `.chat-scroll` 内 `position: sticky; top: 0`（展开时 `.process-body` 限制 `max-height: min(44vh, 380px)` 内部滚动），滚动聊天时 Agent 状态与人物过程始终可见；消息卡片「查看该 Run 的 Agent 过程」点击时切换 Run、展开工作过程并平滑回滚到聊天顶部，点击当前 Run 也有明确反馈；新增 Playwright 用例验证粘性定位与点击行为。
+- CTA/锚点链接修复与 AppSpec→代码迁移：`validateAppSpec` 新增 CTA/按钮/footer/navbar 链接校验（缺失 pageId 或 `#anchor` 不匹配任何 block id 报 error，促使模型纠错重试）；`RuntimeLink` 支持 `href="#blockId"` 平滑滚动及 `action:{type:"anchor",target}` 形态，目标不存在时渲染禁用态；编辑模式下 AppSpec 项目收到显式 React/HTML/游戏需求时改为生成新的 npm 沙箱代码产物版本（旧版本仍可恢复），代码生成 token 预算提升到 10000（重试 14000）并提示紧凑输出，修复长代码 JSON 截断；代码产物基线 spec 无效时用干净确定性 spec 兜底以保证版本/发布校验通过。已将线上数独项目 `cmy5e0og00000y10c1ub9x307` 通过该路径生成 v5 代码产物（真实模型 4 文件、沙箱构建、iframe 可玩 9×9 数独）。新增/更新共享校验与集成测试；全量 339/339 Vitest。
+- 未选择模板时的待定预览页：`Project` 新增 `templateSelected` 标记（创建时是否有显式 templateId），DTO/前端类型同步；自由 prompt 项目在首个版本生成前（`currentVersionId` 为空）Studio 与 `/preview/:id` 不再渲染自动探测的兜底模板，而是显示「美好即将展现 / 正在按你的需求生成应用，请稍候…」待定页面（生成失败/停止时给出重试提示），首个版本完成后自动切换为真实 AppSpec 或代码产物；模板选择项目仍立即渲染所选模板。新增 `e2e/pending-preview.spec.ts` 两条用例验证自由 prompt 待定页与选模板不显示待定页。
+- 大代码库按文件并行修改：代码编辑在现有文件总字符 > 8000 或需求说明 > 500 字时改为每文件独立模型调用（4 文件并行，返回 `{changed, reply, content?}`，按文件大小动态 token 预算 3000–16000、截断时单文件 20000 重试，用法汇总），避免在大 App（如 35k 字符 Sudoku）一次性返回整份文件映射时被 `max_tokens` 截断（实测 `finish_reason=length` 且 JSON 不完整）；小文件编辑保留原单次全量协议。新增 2 条 code-generator 单测（分文件成功与截断重试）；线上项目 `cmy5j42kd0014y1oznx6uithk` 重发多端设计 brief 后 Run 成功（141s、56209 tokens、生成 v3 代码产物 built）。全量 339/339 Vitest。
+- 预览验证与 agent 团队结论 + sandbox 不兼容 API 修复：定位数独项目预览空白根因是模型生成的 PWA 代码在 sandbox iframe（无 allow-same-origin、opaque origin）中访问 `navigator.serviceWorker` 抛 SecurityError 导致 React 崩溃；`code-sandbox-service` 增加 sandbox 兼容性校验（拒绝 serviceWorker/PWA install、localStorage/sessionStorage/indexedDB、document.cookie、Notification/Cache Storage 等 API，确定性 2048 也改为纯内存最高分），代码生成/编辑提示明确禁止这些 API；新增 `preview-verification-service`（code：构建 + 产物内联 + sandbox 兼容检查；appspec：schema/语义/链接 + 可渲染检查），代码构建后未通过验证不创建版本，编辑失败回复带「问题尚未解决」；`orchestrator` 记录 `preview.verified` / `preview.failed` 事件并在单/多 Agent 最终 decision 消息追加「验证结论：本次需求已处理并通过服务端预览检查…」；`chat-transcript-service` 的 run-summary 展示验证结论；Web 增加预览事件标签。新增 sandbox API 拒绝与验证结论断言测试；线上多端数独项目经修复消息生成 v6（run `cmy5k3eg60003y16anpi0wo62`，70.7s），`preview.verified` 通过，浏览器实测 iframe 正常渲染 9×9 数独、无 pageerror，主聊天显示验证结论。全量 339/339 Vitest。
+- 我的项目删除入口与确认弹层：`/my-projects` 卡片新增可见「删除」按钮（保留操作菜单内的删除），删除确认由原生 `window.confirm` 改为应用内 `Modal` 确认（显示项目名与不可恢复说明、`确认删除` 危险按钮）；服务端 `DELETE /api/projects/:id` 在级联删除项目/版本/记录/公开站点后，清理不再被任何版本引用的生成代码构建目录（`data/code-builds/<buildId>`，Remix 共享 buildId 时保留）；新增 `projects-library.spec.ts` 删除 E2E（卡片按钮 → 确认弹层 → 卡片消失 → API 404）。全量 339 Vitest、42 Playwright。
+- 大需求编辑先规划再逐文件改写（Rooftop Escape → 街区狂飙）：排查用户反馈「Agent 没有按需求实现」：v3 仅替换 CSS（App.tsx 未变）——每文件编辑按旧文件长度给 6,978 tokens 预算，重写 10.7k 字符 App.tsx 时 `finish_reason=length` 截断；并行 4 文件调用下模型对 App.tsx 返回 no-op，仍凭 CSS 变更通过构建/静态预览检查并误报「需求已处理」；Alex 摘要还误用 baseline AppSpec 的「2 pages, 1 entity」上下文。修复：①大文件每文件预算统一 16000（重试 20000）且改用**先规划（`summary + files[{path,action,instructions}]`）→ 仅编辑计划要求变更的文件 → 顺序调用**；计划要求变更的文件若模型返回 `changed=false` 或内容不变会重试并最终报错（不再静默 CSS-only 成功）；②`CodeGenerationOutcome.changedFiles` 贯穿 code.generated 事件/结论；验证结论列出实际更新文件，并对含 3D/iOS/Android/PWA 的需求追加「当前预览为沙盒内 React Web 实现，原生/3D/PWA 未实现」的诚实说明；③单 Agent/多 Agent 代码产物的大脑上下文改为 code 事实（changedFiles/build/verification），不再喂 baseline AppSpec pages/entities。线上项目 `cmy5kk5e0002jy16a1qe2kgge` 重发 brief 后 Run `cmy5kzqkn0003y11b5gp3dcnk` 成功（104.8s、42,228 tokens），v5 更新 `index.html、src/App.tsx、src/styles.css`（App.tsx 10.7k→41k 字符），结论明确列出更新文件与平台限制；浏览器实测 iframe 渲染「街区狂飙」跑酷/角色滑板/道具升级/护盾/开始跑酷且无 pageerror。新增规划拒绝静默 no-op 的测试；全量 339/339 Vitest。
+- Code 面板展示真实生成源码：代码产物项目（如 `cmy5kk5e0002jy16a1qe2kgge`）的 `/api/projects/:id/files` 与 `/files/content` 改为返回当前版本真实生成源码（`index.html`、`src/App.tsx`、`src/main.tsx`、`src/styles.css`，带 language/size/content），`/export` 也导出真实源码 map；AppSpec 项目继续返回派生的只读虚拟工件。Studio `CodeWorkspace` 接收 `artifactKind`，代码产物默认打开 `src/App.tsx`、不显示 `app.spec.json`，搜索/复制/导出均作用于真实源码，并在运行完成/恢复时 invalidate files 查询；新增代码产物 files/content/export API 断言与 2048 E2E Code 面板断言。全量 339 Vitest、42 Playwright。
+- Agent 技能挂载：通过 `npx skills add https://github.com/anthropics/skills --skill ...` 将 6 个官方技能安装到 `.agents/skills`（保留 `skills-lock.json`，删除重复的 `.claude/skills` 副本），映射 Mike→`internal-comms`、Emma→`doc-coauthoring`、Bob→`web-artifacts-builder`、Alex→`frontend-design`+`theme-factory`、Validator→`webapp-testing`；`agent-skills.ts` 读取 `SKILL.md`（frontmatter 描述 + 正文，路径白名单/截断/缓存/缺失降级），注入 `model-brain` 对应角色 system prompt、AppSpec 生成/编辑 prompt 与代码生成/编辑/规划 prompt，并明确技能脚本仅为参考、不在服务端执行；新增 `GET /api/agent-skills` 与 Settings「Agent 技能挂载」面板（中英 i18n + 测试）。全量 339 Vitest（34 文件）、42 Playwright（15 spec）。
+
+
+
+
+
+
+
+
+
+- 8899 本地生产式服务（`/tmp/atomkit-local.db`，`prisma db push` 补齐新列后重启）：真实 Ark Key 下以 `teamMode:false` 冒烟 2048 prompt——模型生成 4 个源码文件（`code.generated source=model`）、沙箱构建 `built`、Run succeeded（7096 tokens）、`/api/projects/:id/code-preview/index.html` 返回内联可玩 2048（CSP 正确），发布后 `/api/public/sites/:slug/code/index.html` 返回 200；另一条读书笔记 prompt 由模型生成 `读书笔记` AppSpec（2 页、6 区块、Book 实体 title/author/status/note，3219 tokens）并创建 v1。
+
+**E. 边界与未做**
+
+- 构建沙箱是单进程、本地工具链的进程级沙箱（文件/配置白名单 + 受信构建 + 超时/体积上限 + CSP/iframe 隔离），**不是**容器/microVM 隔离；不执行 `npm install` 任意依赖、不提供出站网络隔离；生产部署应替换为容器/microVM 构建与资源配额。
+- 生成代码仅限 `index.html` + `src/**` 文本文件（React/react-dom），不支持任意 npm 依赖、后端服务或多页面路由；模型输出失败时只有 2048 有确定性代码回退，其余回退到 AppSpec 管线；代码项目的离线编辑保持原版本并给出说明。
+- 旧项目 `cmy5e0og70000y10c1ub9x307` 仍保留原 Nova v1（未做数据迁移）；重新提交同一 prompt 即可得到修复后的结果。运行时沙箱产物目录 `data/code-builds` 为本地磁盘（`.gitignore` 忽略），未做自动清理策略。
+- 本轮改动尚未提交（HEAD `f639348`，本地/远端 main 尚未包含本轮修改）；未执行 push、部署或飞书更新。
+
 ### 3.5 手工验收清单
 
 部署后必须由人真实点一遍：
@@ -1597,7 +1651,7 @@ real/auto 时可运行真实模型 Brain 与 AI 摘要；无 Key、故障或测�
 ### 8.4 当前完成程度
 
 ```text
-本地已完成并经自动化验证（2026-12-26 最新：`pnpm typecheck`（含 server 测试 tsconfig 与 E2E TS，共 5 个 TS 工程）、**276/276 Vitest（26 个测试文件）**、`pnpm build`（Web 产物 `index-CgWs9RWM.js`）、**全量 35/35 Playwright/Chrome（12 个 spec，约 1.2 分钟，视运行前是否自动重建，production topology 指向 8899 生产式 Server）**；同日先后完成移动端/无障碍优化、聊天历史/进度询问/live Run 查看状态/终态事件流/失效深链恢复修复、三轮复审后的意图精度/Run 轮询韧性/状态常量复用/脱敏边界收尾、首页标题碎片修复与全站排版裁切审计、全局中英文切换与 Starred 筛选修复、模板直达预览/手动 Automations 真实调度执行/多工作区、Dashboard 顶部工作区条移除与 rail Modal Portal 修复、全站中文化扫尾，以及晚间的真实 Ark Model Brain 接通修复（commit `abfac71`）与运行时 AI Assist 切片（+31 条 Vitest、+2 条 Playwright，工作树待提交），详见 §3.4.1–§3.4.8）：
+本地已完成并经自动化验证（2026-12-27 最新：`pnpm typecheck`（含 server 测试 tsconfig 与 E2E TS，共 5 个 TS 工程）、**339/339 Vitest（34 个测试文件）**、`pnpm build`（Web 产物 `index-DWbuBTF-.js`）、**全量 42/42 Playwright/Chrome（15 个 spec，约 1.2 分钟，production topology 指向 8899 生产式 Server）**；先后完成移动端/无障碍优化、聊天历史/进度询问/live Run 查看状态/失效深链恢复、首页标题碎片与全站排版裁切审计、全局中英文切换与 Starred 筛选修复、模板直达预览/手动 Automations/多工作区、全站中文化扫尾、真实 Ark Model Brain 接通修复（commit `abfac71`）、运行时 AI Assist（commit `f639348`），以及最新的需求驱动生成：2048 需求合成、模型驱动 AppSpec 初始/编辑生成、React/HTML 代码生成 + npm 构建沙箱 + 安全 iframe 预览/发布/Remix（工作树待提交），详见 §3.4.1–§3.4.9）：
 - 无注册 `/dashboard`、App Shell、示例 Prompt、模板选择和项目创建
 - Provider Registry、Ark Agent Plan 默认预设、OpenAI-compatible/Deterministic Provider 与 `/api/provider/status`；BYOK 原始 Key 仅走项目作用域 TTL 内存凭证交接，Queue 入队即校验 Provider 安全边界，错误/日志/嵌套 details/响应统一脱敏（含全部 Cookie 键值对与请求 URL 敏感 query），Base URL 拒绝 userinfo/query/fragment 凭证，生产默认关闭 Loopback Origin，Provider Fetch 禁止 Redirect  pivot，自定义 Origin 不继承服务端 Key
 - 后端持久化多 Agent 协商：AgentMessage/Proposal/Critique/Decision/Interaction/Queue 与 SSE/REST 恢复；Team-off Solo 快速路径保留独立 `single-agent` 身份
@@ -1608,19 +1662,19 @@ real/auto 时可运行真实模型 Brain 与 AI 摘要；无 Key、故障或测�
 - `/chat/:projectId?block=Editor|Preview|History|Data` 兼容路由、Code 只读工件工作区、History Drawer、Publish Popover
 - Publish/Update/Unpublish、公开 `/p/:slug`、公开 CRUD、Discover 和 Remix
 - Dockerfile/Compose、持久化 Volume、`/api/health` 与单服务同源托管配置；但当前工作区无 Docker CLI/daemon，镜像构建尚未实际验证
-- 276 个单元/API/前端辅助测试（26 个 Vitest 文件，含 85 个意图分类、18 个 Automation 计划推导、17 个 Automation 表单、12 个错误脱敏、8 个项目筛选/分页、6 个工作区 API、6 个 Automation API+真实执行/调度 CAS、6 个 workspace store、4 个模板预览存储、11 个 i18n 完整性、4 个 Run 轮询策略，以及运行时 AI 的 8 条动作派生、6 条配额窗口/IP 哈希、10 条本地引擎/远程降级与 7 条路由授权/配额/公开端点集成用例）与 35 条 Playwright E2E 测试（12 个 spec：评审主流程、390px 响应式/无障碍、9 条排版/裁切、Starred 筛选、3 条中英文切换、3 条模板直达预览、3 条工作区/Automations 真实执行全生命周期与 2 条运行时 AI 预览/公开页用例，详见 [§3.4.5](#345-2026-12-26-模板直达预览手动-automations-真实调度执行与多工作区) 与 [§3.4.8](#348-2026-12-26-真实-model-brain-接通修复与运行时-ai-assist-切片)）；README 含本地运行、测试、环境变量、部署、安全边界和诚实完成度说明
+- 339 个单元/API/前端辅助测试（34 个 Vitest 文件，覆盖意图分类、Automation、错误脱敏、工作区、模板预览存储、i18n 完整性、Run 轮询、运行时 AI、2048 游戏逻辑、需求合成、模型驱动 AppSpec 生成/编辑、代码生成、npm 沙箱构建与代码产物 API）与 42 条 Playwright E2E 测试（15 个 spec：评审主流程、390px 响应式/无障碍、排版/裁切、Starred 筛选、中英文切换、模板直达预览、工作区/Automations、运行时 AI，以及提示词驱动 React 2048 代码沙箱预览/发布，详见 [§3.4.8](#348-2026-12-26-真实-model-brain-接通修复与运行时-ai-assist-切片) 与 [§3.4.9](#349-2026-12-27-需求--appspec-模型生成与-reacthtml-代码-npm-构建沙箱)）；README 含本地运行、测试、环境变量、部署、安全边界和诚实完成度说明
 - 2026-12-26 完成首页标题碎片修复与全站排版/裁切审计：移除脆弱的 `::first-line` 渐变裁切契约，改显式 accent span + CJK 安全行距；修复 390px 下 Dashboard View all 与 Studio Working Process 两处真实裁切，并预防性加固生成应用 Runtime 与 404 标记排版
 - 2026-12-26 模板直达预览：`/templates/:templateId` 可直接浏览器访问/分享，无状态 `POST /api/templates/preview-spec` 生成 AppSpec，第三类 DataScope（template）+ 内存预览存储支撑同一个真实 Runtime 的导航与记录 CRUD，`使用此模板` 预填 Dashboard Composer
 - 2026-12-26 手动 Automations 全栈：截图契约的手动创建/编辑 Modal（任务、new/existing chat 单选卡与真实 Chat 下拉、Custom/Daily/间隔步进/时间/时区/通知、校验前禁用提交），`Automation/AutomationRun` 持久化，真实 run-now（202）与 `main.ts` 内调度器（`AUTOMATION_SCHEDULER_ENABLED/INTERVAL_MS`，到期 CAS 认领 + 提前推进 `nextRunAt` 防重复触发），new_chat 创建真实 Project+初始 Run，existing_chat 走编辑 Run 或持久化 Queue，AutomationRun 由真实 AgentRun 终态结算，历史深链进入 `/projects/:id?run=<agentRunId>`
 - 2026-12-26 多工作区：`Workspace` 模型与 `/api/workspaces` CRUD，AppShell chip + Dashboard 工作区条 + 720px 管理 Modal 支持创建/编辑/删除多个工作区并绑定 agentMode（system/solo/team）、model 与 Agent 子集；未绑定/未知/空 id 经 `resolveWorkspaceRuntime` 回退内置受保护的 `local` 与系统默认；选择经 `atomkit.workspaceId` 跨刷新持久化；删除工作区不级联其松散关联的 Project/Automation
 
 尚未完成、未验证或有意简化：
-- Public GitHub 仓库、Online Demo URL、公网无痕/手机冒烟和飞书最终提交：当前工作区没有 Git remote/托管目标/飞书写入授权；全部成果已在本地特性分支 `xifengdai/docs-website-architecture-design` 形成两个本地提交（`0d4f12a` 主交付 + `abfac71` 真实 Model Brain 修复，无 remote/upstream），**尚未 push**；运行时 AI Assist 切片（20 个文件）与文档更新仍在工作树待提交（用户选择先本地试用）；公开推送/建仓/部署/飞书仍等待明确批准
-- 真实 Ark Agent Plan 模型调用：已配置服务端 `ARK_API_KEY` 并在 8899 生产式服务上真实跑通完整 Team Run（`multi-agent-real`，零降级）及 AI 版本摘要/Brain 路径；Ark `ark-code-latest` 需要 `thinking:{type:'disabled'}` 才能稳定产出可见内容，已通过通用 `disableReasoning` 意图映射。**模型只生成协商文案**，初始与聊天迭代的 AppSpec 仍由确定性生成器/模板 + Zod 语义校验产生；浏览器 BYOK 仍未接入 Run（设置页 Key 仅用于连通测试）
+- Public GitHub 仓库已按明确授权创建并推送至 `https://github.com/xifengdai/atomkit-studio`（main，公开）；Online Demo URL、公网无痕/手机冒烟和飞书最终提交仍待明确批准。最新需求驱动生成/代码沙箱改动仍在本地工作树未提交（HEAD `f639348`），尚未推送
+- 真实模型生成能力（2026-12-27 更新）：已配置服务端 `ARK_API_KEY` 并在 8899 生产式服务上真实跑通 Model Brain 协商、AI 版本摘要、**模型驱动 AppSpec 初始/编辑生成**（读书笔记 prompt → 读书笔记 AppSpec/Book 实体）与 **模型驱动的 React/HTML 代码生成 + npm 沙箱构建**（2048 prompt → 4 个源码文件 → 构建成功并可在 sandboxed iframe 预览/发布）；模型输出均经 Zod+语义校验与上限/裁剪，任何失败回退确定性结果并记录脱敏原因。浏览器 BYOK 仍未接入 Run（设置页 Key 仅用于连通测试）
 - 运行时 AI Assist：生成应用支持可选「AI 摘要 / 智能分类 / 应用内助手」（`AppSpec.ai` 可关，旧 Spec 默认开），全部经服务端代理、派生动作白名单与内存固定窗口配额（项目 200 次/日 + 120k tokens/日；公开每站点 100 次/日 + 每 IP 20 次/小时，IP 仅存加盐哈希），远程失败静默降级确定性本地引擎；配额重启重置、非分布式，公开 `/p` 端点无登录且 Quick Tunnel 仍按用户选择保持运行；助手只读第一个实体且不执行写操作；模板内嵌预览不显示 AI 入口
 - README/仓库尚未包含真实截图或 GIF；不要在提交材料中声称已有在线地址、截图或 Docker 镜像验证
 - 完整注册登录、多用户权限、协作、真实计费/Credits 和审计；匿名 Demo 数据池不是安全边界
-- 任意代码生成、在线编译、npm install、终端、容器构建和真实代码沙箱；Code 模式为从 AppSpec 派生的只读虚拟工件与导出
+- 代码生成与沙箱的边界：支持生成受限 React/HTML 源码（`index.html` + `src/**`，仅 react/react-dom）并在本地进程级 npm 构建沙箱（固定受信 Vite 配置、白名单文件、离线本地依赖、超时/体积上限）编译，产物在无同源权限 sandboxed iframe + 严格 CSP 中预览/发布；不支持任意 npm 依赖安装、出站网络沙箱、容器/microVM 级隔离、终端或后端代码生成。Code 面板对 AppSpec 项目仍为派生只读工件与导出
 - 通用开放 Agent Harness、无边界自主 Agent，或与 Atoms socket.io 私有协议/真实 Dev Mode 工程会话完全兼容
 - 服务端多租户 Provider Key 管理、完整加密 Admin ProviderConfig、浏览器 BYOK 跨设备同步；Settings 仅有显式 opt-in 的本机 12 小时 localStorage 便利副本
 - 多副本部署、分布式锁/凭证共享、PostgreSQL 迁移、Dev/Prod 数据环境隔离、CSV 导入导出、完整 Cloud Database 控制台

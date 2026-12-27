@@ -1,3 +1,5 @@
+import { rm } from 'node:fs/promises';
+import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import {
   AppSpecSchema,
@@ -8,6 +10,7 @@ import {
   parseAppSpec,
 } from '@atomkit/shared';
 import { prisma } from '../db.js';
+import { env } from '../env.js';
 import { AppError } from '../app-error.js';
 import { messageToDTO, projectToDTO } from '../serializers.js';
 import { findActiveRun } from '../services/run-service.js';
@@ -16,6 +19,7 @@ import { buildProgressStatusReport } from '../services/progress-status-service.j
 import { isProgressStatusPrompt } from '../services/chat-intent.js';
 import { queuePromptForActiveRun, startRunForNewMessage } from '../agents/orchestrator.js';
 import { createProjectWithInitialRun } from '../services/project-creation-service.js';
+import { isValidBuildId } from '../services/code-sandbox-service.js';
 
 export async function projectRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/health', async () => ok({ status: 'ok', service: 'atomkit-server', time: new Date().toISOString() }));
@@ -97,9 +101,20 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
 
   app.delete('/api/projects/:projectId', async (request) => {
     const { projectId } = request.params as { projectId: string };
+    const versions = await prisma.appVersion.findMany({ where: { projectId }, select: { codeBuildId: true } });
+    const buildIds = [...new Set(versions.map((version) => version.codeBuildId).filter((id): id is string => Boolean(id)))];
     await prisma.project.delete({ where: { id: projectId } }).catch(() => {
       throw AppError.notFound('project_not_found', 'Project not found.');
     });
+    // Remove generated-code build directories that are no longer referenced by
+    // any remaining version (remix versions may share the same build id).
+    for (const buildId of buildIds) {
+      if (!isValidBuildId(buildId)) continue;
+      const stillReferenced = await prisma.appVersion.count({ where: { codeBuildId: buildId } }).catch(() => 1);
+      if (stillReferenced === 0) {
+        await rm(path.join(env.codeSandboxRoot, buildId), { recursive: true, force: true }).catch(() => undefined);
+      }
+    }
     return ok({ id: projectId, deleted: true });
   });
 

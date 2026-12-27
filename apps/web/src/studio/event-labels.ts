@@ -17,6 +17,13 @@ const EVENT_TEXT_ZH: Record<string, string> = {
   'Agent message': 'Agent 消息',
   'Proposal created': '提案已创建',
   'Critique created': '批评已创建',
+  'AppSpec generated': 'AppSpec 已生成',
+  'AppSpec fallback': 'AppSpec 已回退确定性生成',
+  'Generated code built': '生成代码已构建',
+  'Code generation fallback': '代码生成已回退',
+  'Code build failed': '代码构建失败',
+  'Preview verified': '预览验证通过',
+  'Preview verification failed': '预览验证未通过',
   'Negotiation round started': '协商轮次开始',
   'Negotiation round completed': '协商轮次完成',
   'Consensus reached': '已达成共识',
@@ -38,6 +45,16 @@ const EVENT_TEXT_ZH: Record<string, string> = {
   'Round 1: AppSpec candidate and tool validation': '第 1 轮：AppSpec 候选与工具校验',
   'Consensus reached: Emma’s scope, Bob’s contract and Alex’s validated AppSpec are accepted. Creating an immutable version and refreshing the working canvas.':
     '已达成共识：Emma 的范围、Bob 的契约与 Alex 通过校验的 AppSpec 均被接受。正在创建不可变版本并刷新工作画布。',
+  'Model generated a validated AppSpec from the requirement.': '模型已根据需求生成通过校验的 AppSpec。',
+  'Model AppSpec generation was unavailable or invalid; using the deterministic AppSpec fallback.':
+    '模型 AppSpec 生成不可用或无效，已回退到确定性 AppSpec。',
+  'Generated React/HTML code built successfully in the npm sandbox.': '生成的 React/HTML 代码已在 npm 沙箱中构建成功。',
+  'Model code generation was unavailable or invalid; using the deterministic code fallback where available.':
+    '模型代码生成不可用或无效，已使用可用的确定性代码回退。',
+  'Generated code failed to build in the npm sandbox; falling back.': '生成代码在 npm 沙箱中构建失败，正在回退。',
+  'Model code edit failed; the current code artifact was kept.': '模型代码修改失败，保留当前代码产物。',
+  'Updated generated code failed to build; the current version was kept.': '更新后的生成代码构建失败，保留当前版本。',
+  'Updated React/HTML code built successfully in the npm sandbox.': '更新后的 React/HTML 代码已在 npm 沙箱中构建成功。',
 
   // Small enum-ish badges and tool statuses.
   message: '消息',

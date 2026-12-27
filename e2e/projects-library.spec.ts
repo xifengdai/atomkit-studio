@@ -117,3 +117,41 @@ test.describe('My Projects — Starred segmented filter', () => {
     await expect(card(page, plainName)).toBeVisible();
   });
 });
+
+test.describe('My Projects — delete project', () => {
+  test('deletes a project from the card button with an in-app confirmation modal', async ({ page, request }) => {
+    test.setTimeout(60_000);
+    const created = await request.post('/api/projects', { data: { prompt: `delete fixture ${uniqueSuffix()}` } });
+    expect(created.status()).toBe(201);
+    const createdPayload = await created.json();
+    const projectId = createdPayload.data.project.id as string;
+    const runId = createdPayload.data.run.id as string;
+    const run = await waitForRun(request, runId);
+    expect(run.status, run.error ?? 'delete fixture run failed').toBe('succeeded');
+
+    const name = `Delete QA ${uniqueSuffix()}`;
+    const renamed = await request.patch(`/api/projects/${projectId}`, { data: { name } });
+    expect(renamed.status()).toBe(200);
+
+    await page.goto('/my-projects', { waitUntil: 'domcontentloaded' });
+    const card = page.locator('.project-grid .project-card').filter({
+      has: page.getByRole('heading', { name, exact: true }),
+    });
+    await expect(card).toBeVisible({ timeout: 20_000 });
+
+    // Visible quick-delete control on the card opens an in-app confirmation modal.
+    await card.getByRole('button', { name: new RegExp(`删除项目 ${name}|Delete project ${name}`) }).click();
+    const modal = page.locator('.modal, [role="dialog"]').filter({ hasText: /删除项目|Delete project/ }).last();
+    await expect(modal).toBeVisible();
+    await expect(modal).toContainText(name);
+    const confirmButton = modal.getByTestId('confirm-delete-project');
+    await expect(confirmButton).toBeVisible();
+    await confirmButton.click();
+
+    await expect(card).toHaveCount(0, { timeout: 20_000 });
+    await expect.poll(async () => {
+      const response = await request.get(`/api/projects/${projectId}`);
+      return response.status();
+    }).toBe(404);
+  });
+});

@@ -668,4 +668,26 @@ describe('AtomKit API end-to-end flow', () => {
     const remixVersions = await api('GET', `/api/projects/${remix.body.data.projectId}/versions`);
     expect(remixVersions.body.data[0].source).toBe('remix');
   });
+
+  it('synthesizes a playable 2048 project from the prompt instead of a preset template', async () => {
+    const created = await api('POST', '/api/projects', {
+      prompt: '请使用 React 生成一个可直接运行的 2048 小游戏，支持方向键移动、相同数字合并、分数统计和重新开始，并提供可交互的预览。',
+      teamMode: false,
+    });
+    expect(created.status, JSON.stringify(created.body.error)).toBe(201);
+    expect(created.body.data.project.name).toBe('2048 小游戏');
+    expect(created.body.data.project.templateId).toBeNull();
+
+    const run = await waitForRun(created.body.data.run.id);
+    expect(run.status, run.error).toBe('succeeded');
+
+    const working = await api('GET', `/api/projects/${created.body.data.project.id}/working-spec`);
+    const spec = working.body.data.spec;
+    expect(spec.name).toBe('2048 小游戏');
+    expect(spec.entities.map((entity: any) => entity.name)).toContain('Score');
+    const blocks = spec.pages.flatMap((page: any) => page.blocks);
+    expect(blocks.some((block: any) => block.type === 'game2048')).toBe(true);
+    expect(blocks.some((block: any) => block.type === 'features')).toBe(true);
+    expect(blocks.some((block: any) => block.type === 'entityTable')).toBe(true);
+  });
 });

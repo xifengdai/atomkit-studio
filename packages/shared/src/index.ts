@@ -1,6 +1,7 @@
 export * from './api.js';
 export * from './app-spec.js';
 export * from './artifacts.js';
+export * from './demand-synthesis.js';
 export * from './generator.js';
 export * from './negotiation.js';
 export * from './provider.js';

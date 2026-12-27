@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import {
   Search,
   FileJson,
@@ -25,6 +25,7 @@ import { useT } from '../i18n';
 interface CodeWorkspaceProps {
   projectId: string;
   spec: AppSpec;
+  artifactKind?: string;
 }
 
 interface TreeItemProps {
@@ -85,21 +86,49 @@ function TreeItem({ node, depth, selectedPath, searchActive, onSelect }: TreeIte
   );
 }
 
-export function CodeWorkspace({ projectId, spec }: CodeWorkspaceProps) {
+export function CodeWorkspace({ projectId, spec, artifactKind }: CodeWorkspaceProps) {
   const toast = useToast();
   const t = useT();
+  const isCodeArtifact = artifactKind === 'code';
   const filesQuery = useFiles(projectId);
   const fallbackFiles = useMemo(() => buildArtifactFiles(spec), [spec]);
-  const tree = useMemo(
-    () => normalizeFileTree(filesQuery.data ?? fallbackFiles),
-    [filesQuery.data, fallbackFiles],
+  const sourceFiles = useMemo(
+    () => filesQuery.data ?? (isCodeArtifact ? [] : fallbackFiles),
+    [filesQuery.data, fallbackFiles, isCodeArtifact],
   );
+  const tree = useMemo(() => normalizeFileTree(sourceFiles), [sourceFiles]);
+  const filePaths = useMemo(() => sourceFiles.map((file) => file.path), [sourceFiles]);
+  const preferredPath = useMemo(() => {
+    if (filePaths.length === 0) return '';
+    if (filePaths.includes('src/App.tsx')) return 'src/App.tsx';
+    if (filePaths.includes('app.spec.json')) return 'app.spec.json';
+    return filePaths[0] ?? '';
+  }, [filePaths]);
   const [search, setSearch] = useState('');
-  const [selectedPath, setSelectedPath] = useState('app.spec.json');
-  const [openTabs, setOpenTabs] = useState<string[]>(['app.spec.json']);
+  const [selectedPath, setSelectedPath] = useState(isCodeArtifact ? '' : 'app.spec.json');
+  const [openTabs, setOpenTabs] = useState<string[]>(isCodeArtifact ? [] : ['app.spec.json']);
   const [copied, setCopied] = useState(false);
+  const initializedRef = useRef(false);
+
+  useEffect(() => {
+    if (!preferredPath) return;
+    if (selectedPath && filePaths.includes(selectedPath)) {
+      initializedRef.current = true;
+      return;
+    }
+    // Preserve the explicit "all tabs closed" empty state instead of
+    // immediately re-opening the default file.
+    if (initializedRef.current && selectedPath === '' && openTabs.length === 0) return;
+    initializedRef.current = true;
+    setSelectedPath(preferredPath);
+    setOpenTabs((current) => {
+      const kept = current.filter((path) => filePaths.includes(path));
+      return kept.includes(preferredPath) ? kept : [...kept, preferredPath];
+    });
+  }, [filePaths, preferredPath, selectedPath, openTabs.length]);
+
   const contentQuery = useFileContent(projectId, selectedPath);
-  const fallbackContent = fallbackFiles.find((file) => file.path === selectedPath)?.content;
+  const fallbackContent = isCodeArtifact ? undefined : fallbackFiles.find((file) => file.path === selectedPath)?.content;
   const content = contentQuery.data?.content ?? fallbackContent ?? (contentQuery.isLoading ? t('// 工件加载中…') : t('// 暂无可用内容。'));
   const language = contentQuery.data?.language ?? languageForPath(selectedPath);
   const visibleTree = useMemo(() => filterFileTree(tree, search), [tree, search]);
@@ -158,7 +187,17 @@ export function CodeWorkspace({ projectId, spec }: CodeWorkspaceProps) {
     }
   }
 
-  function exportJson(): void {
+  async function exportJson(): Promise<void> {
+    if (isCodeArtifact) {
+      try {
+        const exported = await api.exportProject(projectId);
+        downloadJson('project-code.json', exported);
+        toast.success(t('项目源码 JSON 已导出'));
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : t('复制失败'));
+      }
+      return;
+    }
     downloadJson('app.spec.json', spec);
     toast.success(t('AppSpec JSON 已导出'));
   }
@@ -185,7 +224,7 @@ export function CodeWorkspace({ projectId, spec }: CodeWorkspaceProps) {
           {visibleTree.length === 0 && <div className="code-empty-tree">{t('没有匹配文件')}</div>}
         </div>
         <div className="code-sidebar-footer">
-          <button type="button" className="btn btn-secondary btn-sm" onClick={exportJson}><Download size={14} /> {t('导出 JSON')}</button>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void exportJson()}><Download size={14} /> {t('导出 JSON')}</button>
           <a className="btn btn-ghost btn-sm" href={api.exportProjectUrl(projectId, 'json')} target="_blank" rel="noreferrer">{t('服务端导出')}</a>
         </div>
       </aside>
@@ -237,8 +276,12 @@ export function CodeWorkspace({ projectId, spec }: CodeWorkspaceProps) {
         ) : (
           <div className="code-empty-state" id="code-tabpanel" role="tabpanel">
             <FileCode2 size={42} />
-            <strong>{t('选择文件以查看生成的工件')}</strong>
-            <p>{t('所有代码视图均由 AppSpec 或服务端工件派生；Demo 不在线构建或执行任意生成代码。')}</p>
+            <strong>{isCodeArtifact ? t('选择文件以查看生成的源码') : t('选择文件以查看生成的工件')}</strong>
+            <p>
+              {isCodeArtifact
+                ? t('以下为当前版本真实生成的 React/HTML 源码（index.html、src/**），由模型生成并在 npm 沙箱中构建后用于预览与发布。')
+                : t('所有代码视图均由 AppSpec 或服务端工件派生；Demo 不在线构建或执行任意生成代码。')}
+            </p>
           </div>
         )}
       </div>

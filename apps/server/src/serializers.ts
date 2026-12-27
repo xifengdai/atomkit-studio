@@ -54,6 +54,7 @@ export function projectToDTO(row: Project): ProjectDTO {
     name: row.name,
     prompt: row.prompt,
     templateId: row.templateId,
+    templateSelected: row.templateSelected,
     teamMode: row.teamMode,
     inputMode: row.inputMode as ProjectDTO['inputMode'],
     slug: row.slug,
@@ -266,6 +267,8 @@ export function versionToSummary(row: AppVersion, includeSpec = false): VersionS
     source: row.source as VersionSummary['source'],
     parentVersionId: row.parentVersionId,
     restorable: true,
+    artifactKind: row.artifactKind === 'code' ? 'code' : 'appspec',
+    codeBuildStatus: (row.codeBuildStatus as 'none' | 'built' | 'failed') ?? 'none',
     ...(includeSpec ? { spec: parseJson<unknown>(row.specJson, {}) } : {}),
     createdAt: row.createdAt.toISOString(),
   };

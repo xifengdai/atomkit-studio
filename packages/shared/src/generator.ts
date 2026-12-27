@@ -1,14 +1,23 @@
 import type { AppSpec, Block, FieldDef } from './app-spec.js';
-import { createTemplateSpec, type TemplateId } from './templates.js';
+import { createTemplateSpec, getTemplateMeta, type TemplateId } from './templates.js';
+import {
+  defaultDemandAppName,
+  detectDemandKind,
+  synthesizeDemandSpec,
+  type DemandKind,
+} from './demand-synthesis.js';
 
 export interface PromptAnalysis {
-  templateId: TemplateId;
+  /** Preset template used as the base, or null when the spec was synthesized from demand. */
+  templateId: TemplateId | null;
   appName: string;
   primaryColor?: string;
   mode?: 'light' | 'dark';
   radius?: number;
   intent: string;
   detectedKeywords: string[];
+  /** Demand-synthesis kind when the prompt drove spec generation instead of a preset template. */
+  demandKind?: DemandKind;
 }
 
 export interface SelectionContext {
@@ -91,7 +100,13 @@ export function detectTemplate(prompt: string): TemplateId {
 
 export function analyzePrompt(prompt: string, requestedTemplate?: string, requestedName?: string): PromptAnalysis {
   const text = prompt.toLowerCase();
-  const templateId = (requestedTemplate as TemplateId | undefined) ?? detectTemplate(prompt);
+  // Only a known preset template id overrides prompt detection; unknown ids
+  // (for example a starter card id) fall back to analyzing the prompt itself.
+  const explicitTemplate = requestedTemplate && getTemplateMeta(requestedTemplate)
+    ? (requestedTemplate as TemplateId)
+    : undefined;
+  const demandKind = explicitTemplate ? undefined : detectDemandKind(prompt) ?? undefined;
+  const templateId = explicitTemplate ?? (demandKind ? null : detectTemplate(prompt));
   const fallbackNames: Record<TemplateId, string> = {
     crm: 'Acme 客户 CRM',
     cafe: '海港咖啡馆',
@@ -99,33 +114,29 @@ export function analyzePrompt(prompt: string, requestedTemplate?: string, reques
     feedback: 'Loop 反馈板',
     landing: 'Nova 发布页',
   };
-  const detectedKeywords: string[] = [];
+  const defaultName = templateId ? fallbackNames[templateId] : defaultDemandAppName(demandKind ?? 'game2048');
+  const base: PromptAnalysis = {
+    templateId,
+    appName: requestedName?.trim() || extractQuotedName(prompt) || defaultName,
+    intent: prompt.trim().slice(0, 240),
+    detectedKeywords: [],
+    ...(demandKind ? { demandKind } : {}),
+  };
+
   for (const { words, color } of COLOR_WORDS) {
     const hit = includesAny(text, words);
-    if (hit) {
-      detectedKeywords.push(hit);
-      return buildAnalysis();
-      function buildAnalysis(): PromptAnalysis {
-        const mode = text.includes('dark') || text.includes('深色') || text.includes('暗色') || color === '#111827' ? 'dark' : undefined;
-        const radius = text.includes('rounded') || text.includes('圆润') ? 24 : text.includes('sharp') || text.includes('紧凑圆角') ? 8 : undefined;
-        return {
-          templateId,
-          appName: requestedName?.trim() || extractQuotedName(prompt) || fallbackNames[templateId],
-          primaryColor: color,
-          mode,
-          radius,
-          intent: prompt.trim().slice(0, 240),
-          detectedKeywords,
-        };
-      }
-    }
+    if (!hit) continue;
+    const mode = text.includes('dark') || text.includes('深色') || text.includes('暗色') || color === '#111827' ? 'dark' : undefined;
+    const radius = text.includes('rounded') || text.includes('圆润') ? 24 : text.includes('sharp') || text.includes('紧凑圆角') ? 8 : undefined;
+    return {
+      ...base,
+      primaryColor: color,
+      ...(mode ? { mode } : {}),
+      ...(radius !== undefined ? { radius } : {}),
+      detectedKeywords: [hit],
+    };
   }
-  return {
-    templateId,
-    appName: requestedName?.trim() || extractQuotedName(prompt) || fallbackNames[templateId],
-    intent: prompt.trim().slice(0, 240),
-    detectedKeywords,
-  };
+  return base;
 }
 
 export interface GenerateInitialSpecInput {
@@ -136,12 +147,25 @@ export interface GenerateInitialSpecInput {
 
 export function generateInitialSpec(input: GenerateInitialSpecInput): { spec: AppSpec; analysis: PromptAnalysis } {
   const analysis = analyzePrompt(input.prompt, input.templateId, input.name);
-  const spec = createTemplateSpec(analysis.templateId, analysis.appName);
+  let spec: AppSpec;
+  if (analysis.templateId) {
+    spec = createTemplateSpec(analysis.templateId, analysis.appName);
+    spec.id = `spec_${analysis.templateId}_${Date.now().toString(36)}`;
+  } else {
+    const kind = analysis.demandKind ?? 'game2048';
+    spec = synthesizeDemandSpec(kind, {
+      prompt: input.prompt,
+      appName: analysis.appName,
+      ...(analysis.primaryColor ? { primaryColor: analysis.primaryColor } : {}),
+      ...(analysis.mode ? { mode: analysis.mode } : {}),
+      ...(analysis.radius !== undefined ? { radius: analysis.radius } : {}),
+    });
+    spec.id = `spec_${kind}_${Date.now().toString(36)}`;
+  }
   spec.description = input.prompt.trim().slice(0, 220) || spec.description;
   if (analysis.primaryColor) spec.theme.primaryColor = analysis.primaryColor;
   if (analysis.mode) spec.theme.mode = analysis.mode;
   if (analysis.radius !== undefined) spec.theme.radius = analysis.radius;
-  spec.id = `spec_${analysis.templateId}_${Date.now().toString(36)}`;
   return { spec, analysis };
 }
 

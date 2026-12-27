@@ -4,6 +4,7 @@ import {
   applyChatEdit,
   buildVirtualFiles,
   createTemplateSpec,
+  detectDemandKind,
   diffAppSpec,
   generateInitialSpec,
   summarizeDeterministic,
@@ -26,6 +27,83 @@ describe('AppSpec templates and validation', () => {
     expect(spec.name).toBe('Test CRM');
     expect(spec.entities.map((entity) => entity.name)).toContain('Contact');
     expect(validateAppSpec(spec).valid).toBe(true);
+  });
+
+  it('rejects CTA links to missing pages or missing anchor blocks and accepts valid ones', () => {
+    const danglingAnchor = createTemplateSpec('landing');
+    const heroAnchor = danglingAnchor.pages[0].blocks.find((block) => block.type === 'hero')!;
+    heroAnchor.primaryCta = { label: '开始挑战', href: '#sudoku-board' };
+    const anchorResult = validateAppSpec(danglingAnchor);
+    expect(anchorResult.valid).toBe(false);
+    expect(anchorResult.errors.some((error) => error.message.includes('#sudoku-board'))).toBe(true);
+
+    const danglingPage = createTemplateSpec('landing');
+    const heroPage = danglingPage.pages[0].blocks.find((block) => block.type === 'hero')!;
+    heroPage.primaryCta = { label: '去不存在页', pageId: 'page_missing' };
+    const pageResult = validateAppSpec(danglingPage);
+    expect(pageResult.valid).toBe(false);
+    expect(pageResult.errors.some((error) => error.message.includes('page_missing'))).toBe(true);
+
+    const modelAnchorAction = createTemplateSpec('landing');
+    const heroAction = modelAnchorAction.pages[0].blocks.find((block) => block.type === 'hero')!;
+    heroAction.primaryCta = { label: '锚点', action: { type: 'anchor', target: '#features_landing' } };
+    expect(validateAppSpec(modelAnchorAction).valid).toBe(true);
+
+    const validAnchor = createTemplateSpec('landing');
+    const heroValid = validAnchor.pages[0].blocks.find((block) => block.type === 'hero')!;
+    heroValid.primaryCta = { label: '查看特性', href: '#features_landing' };
+    expect(validateAppSpec(validAnchor).valid).toBe(true);
+  });
+});
+
+describe('demand-driven spec synthesis', () => {
+  const prompt2048 = '请使用 React 生成一个可直接运行的 2048 小游戏，支持方向键移动、相同数字合并、分数统计和重新开始，并提供可交互的预览。';
+
+  it('synthesizes a playable 2048 AppSpec from the prompt instead of a preset template', () => {
+    expect(detectDemandKind(prompt2048)).toBe('game2048');
+    const { spec, analysis } = generateInitialSpec({ prompt: prompt2048 });
+    expect(analysis.templateId).toBeNull();
+    expect(analysis.demandKind).toBe('game2048');
+    expect(spec.name).toBe('2048 小游戏');
+    expect(spec.name).not.toBe('Nova 发布页');
+    expect(spec.templateId).toBeUndefined();
+
+    const blocks = spec.pages.flatMap((page) => page.blocks);
+    expect(blocks.some((block) => block.type === 'game2048')).toBe(true);
+    expect(spec.entities.map((entity) => entity.name)).toContain('Score');
+    expect(blocks.some((block) => block.type === 'entityTable')).toBe(true);
+
+    const features = blocks.find((block) => block.id === 'features_game')?.items as Array<{ title: string }>;
+    expect(features.map((item) => item.title)).toEqual(['方向键移动', '相同数字合并', '分数统计', '重新开始']);
+    expect(validateAppSpec(spec).valid).toBe(true);
+  });
+
+  it('reflects only the requirements and visual choices present in the prompt', () => {
+    const { spec } = generateInitialSpec({
+      prompt: '做一个深色橙色主题的 2048 数字合并小游戏，名叫 "数字合并挑战"',
+    });
+    expect(spec.name).toBe('数字合并挑战');
+    expect(spec.theme.mode).toBe('dark');
+    expect(spec.theme.primaryColor.toLowerCase()).toBe('#ea580c');
+    const features = spec.pages.flatMap((page) => page.blocks).find((block) => block.id === 'features_game')?.items as Array<{ title: string }>;
+    expect(features.map((item) => item.title)).toEqual(['相同数字合并']);
+    expect(validateAppSpec(spec).valid).toBe(true);
+  });
+
+  it('keeps preset template detection intact and ignores unknown template ids', () => {
+    const { spec, analysis } = generateInitialSpec({
+      prompt: '请生成一个客户跟进 CRM，包含联系人与商机管理。',
+      templateId: 'unknown-starter-id',
+    });
+    expect(analysis.templateId).toBe('crm');
+    expect(spec.templateId).toBe('crm');
+    expect(spec.entities.map((entity) => entity.name)).toContain('Contact');
+  });
+
+  it('still prefers an explicit known template when the caller selects one', () => {
+    const { spec, analysis } = generateInitialSpec({ prompt: prompt2048, templateId: 'landing' });
+    expect(analysis.templateId).toBe('landing');
+    expect(spec.templateId).toBe('landing');
   });
 });
 
