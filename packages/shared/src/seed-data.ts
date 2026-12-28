@@ -29,13 +29,8 @@ export function getSeedRecords(spec: AppSpec): Record<string, SeedRecord[]> {
     ];
   }
 
-  if (spec.templateId === 'tasks' || spec.entities.some((entity) => entity.name === 'Task')) {
-    byEntity.Task = [
-      { id: 'seed_task_1', title: '起草新人入职清单', status: '进行中', priority: '高', dueDate: '2026-12-27', description: '覆盖项目创建、对话修改和发布。' },
-      { id: 'seed_task_2', title: '在手机上复查公开运行时', status: '待办', priority: '中', dueDate: '2026-12-29', description: '在 390px 宽度下检查表单、表格和导航。' },
-      { id: 'seed_task_3', title: '准备演示脚本', status: '已完成', priority: '紧急', dueDate: '2026-12-25', description: '三分钟评审路径。' },
-    ];
-  }
+  // Task projects start empty: user-created tasks are persisted through the
+  // normal record API, and new projects must not show preloaded demo rows.
 
   if (spec.templateId === 'feedback' || spec.entities.some((entity) => entity.name === 'Feedback')) {
     byEntity.Feedback = [

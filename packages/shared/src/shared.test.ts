@@ -7,6 +7,7 @@ import {
   detectDemandKind,
   diffAppSpec,
   generateInitialSpec,
+  getSeedRecords,
   summarizeDeterministic,
   validateAppSpec,
 } from './index.js';
@@ -156,5 +157,13 @@ describe('deterministic chat edits and version summaries', () => {
     expect(files.map((file) => file.path)).toEqual(expect.arrayContaining(['app.spec.json', 'database-schema.sql', 'api-contract.json', 'generated/content.site.ts', 'theme.css']));
     const specFile = files.find((file) => file.path === 'app.spec.json');
     expect(specFile?.content).toContain('Flow 任务看板');
+  });
+
+  it('starts task projects with no preloaded Task sample records', () => {
+    const taskSpec = createTemplateSpec('tasks');
+    expect(getSeedRecords(taskSpec).Task).toEqual([]);
+
+    const feedbackSpec = createTemplateSpec('feedback');
+    expect(getSeedRecords(feedbackSpec).Feedback.length).toBeGreaterThan(0);
   });
 });
