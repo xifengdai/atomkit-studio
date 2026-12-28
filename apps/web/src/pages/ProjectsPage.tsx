@@ -137,7 +137,7 @@ export function ProjectsPage() {
                     )}
                   </div>
                 </div>
-                <p>{project.initialPrompt ?? t('未记录初始需求')}</p>
+                <p>{project.prompt ?? project.initialPrompt ?? t('未记录初始需求')}</p>
                 <div className="resource-meta-row">
                   <button type="button" className={`star-button ${project.starred ? 'starred' : ''}`} onClick={() => void toggleStar(project)} aria-label={project.starred ? t('取消收藏') : t('收藏')}>
                     <Star size={15} fill={project.starred ? 'currentColor' : 'none'} />

@@ -270,7 +270,7 @@ export function DashboardPage() {
               <Link key={project.id} to={`/projects/${project.id}`} className="resource-card">
                 <span className="resource-cover" style={{ background: gradientFor(project.name) }}><FolderKanban size={24} /></span>
                 <strong>{project.name}</strong>
-                <p>{project.initialPrompt ?? t('继续编辑这个应用')}</p>
+                <p>{project.prompt ?? project.initialPrompt ?? t('继续编辑这个应用')}</p>
                 <span className="resource-meta">{t('{status} · {publish}', {
                   status: t(PROJECT_STATUS_LABELS[project.status ?? 'draft'] ?? project.status ?? '草稿'),
                   publish: project.publish?.slug ? t('已发布 /p/{slug}', { slug: project.publish.slug }) : t('未发布'),

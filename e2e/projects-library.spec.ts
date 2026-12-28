@@ -68,6 +68,10 @@ test.describe('My Projects — Starred segmented filter', () => {
     // Default All view: both fresh projects are on the first page.
     await expect(card(page, starredName)).toBeVisible({ timeout: 30_000 });
     await expect(card(page, plainName)).toBeVisible();
+    // The card subtitle must show the recorded initial prompt instead of the
+    // "no initial prompt recorded" placeholder.
+    await expect(card(page, starredName)).toContainText(`starred fixture ${token}`);
+    await expect(card(page, starredName)).not.toContainText(/未记录初始需求|No initial prompt recorded/);
 
     // Click Starred and wait for the filtered request the client already sends.
     const starredResponsePromise = page.waitForResponse(

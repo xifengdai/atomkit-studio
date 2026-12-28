@@ -73,6 +73,7 @@ export interface Project {
   id: ID;
   name: string;
   description?: string | null;
+  prompt?: string;
   initialPrompt?: string;
   templateId?: string | null;
   templateSelected?: boolean;
