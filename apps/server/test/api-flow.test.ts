@@ -85,7 +85,7 @@ describe('AtomKit API end-to-end flow', () => {
     expect(created.status).toBe(201);
     expect(created.body.success).toBe(true);
     projectId = created.body.data.project.id;
-    expect(created.body.data.seedCount).toBeGreaterThan(0);
+    expect(created.body.data.seedCount).toBe(0);
 
     const run = await waitForRun(created.body.data.run.id);
     expect(run.status, run.error).toBe('succeeded');
@@ -371,7 +371,7 @@ describe('AtomKit API end-to-end flow', () => {
 
   it('validates and persists entity records', async () => {
     const initial = await api('GET', `/api/projects/${projectId}/data/Contact`);
-    expect(initial.body.data.length).toBeGreaterThan(0);
+    expect(initial.body.data).toEqual([]);
 
     const invalid = await api('POST', `/api/projects/${projectId}/data/Contact`, { name: '', email: 'not-an-email' });
     expect(invalid.status).toBe(400);

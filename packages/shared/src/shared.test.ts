@@ -159,11 +159,12 @@ describe('deterministic chat edits and version summaries', () => {
     expect(specFile?.content).toContain('Flow 任务看板');
   });
 
-  it('starts task projects with no preloaded Task sample records', () => {
-    const taskSpec = createTemplateSpec('tasks');
-    expect(getSeedRecords(taskSpec).Task).toEqual([]);
-
-    const feedbackSpec = createTemplateSpec('feedback');
-    expect(getSeedRecords(feedbackSpec).Feedback.length).toBeGreaterThan(0);
+  it('starts every new project with no preloaded sample records', () => {
+    for (const template of TEMPLATES) {
+      const spec = createTemplateSpec(template.id);
+      const seeds = getSeedRecords(spec);
+      expect(Object.keys(seeds).sort()).toEqual(spec.entities.map((entity) => entity.name).sort());
+      expect(Object.values(seeds).every((rows) => rows.length === 0)).toBe(true);
+    }
   });
 });

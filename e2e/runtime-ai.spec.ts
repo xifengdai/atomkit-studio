@@ -76,7 +76,7 @@ test.describe('Runtime AI Assist', () => {
     await expect(drawer).toBeVisible();
     await drawer.locator('input').fill('总结一下最近的记录');
     await drawer.getByRole('button', { name: /发送|Send/ }).click();
-    // The feedback template seeds two sample rows; our saved record makes three.
+    // New projects start empty; our saved record is the only row in this project.
     const lastBubble = drawer.locator('.rt-ai-bubble-assistant').last();
     await expect(lastBubble).toContainText(/共找到\s*\d+\s*条记录/, { timeout: 20_000 });
     await expect(lastBubble).toContainText(suffix);

@@ -83,4 +83,32 @@ describe('new task projects start empty and keep user data', () => {
     expect(afterRefresh.body.data).toHaveLength(1);
     expect(afterRefresh.body.data?.[0]).toMatchObject({ id: recordId, title: 'Verification task', status: '已完成' });
   });
+
+  it('starts every built-in template project with empty entity tables', async () => {
+    for (const templateId of ['crm', 'cafe', 'tasks', 'feedback', 'landing']) {
+      const created = await api<{
+        project: { id: string };
+        run: { id: string };
+        seedCount: number;
+      }>('POST', '/api/projects', {
+        prompt: `Create a template demo for ${templateId}.`,
+        name: `Empty ${templateId}`,
+        templateId,
+        teamMode: false,
+      });
+      expect(created.status, JSON.stringify(created.body.error)).toBe(201);
+      expect(created.body.data?.seedCount).toBe(0);
+      const projectId = created.body.data!.project.id;
+      const run = await waitForRun(created.body.data!.run.id);
+      expect(run.status, String(run.error ?? '')).toBe('succeeded');
+
+      const specResponse = await api<{ spec: { entities: Array<{ name: string }> } }>('GET', `/api/projects/${projectId}/working-spec`);
+      const entities = specResponse.body.data?.spec.entities ?? [];
+      for (const entity of entities) {
+        const records = await api<unknown[]>('GET', `/api/projects/${projectId}/data/${entity.name}`);
+        expect(records.status, `${templateId}.${entity.name}`).toBe(200);
+        expect(records.body.data, `${templateId}.${entity.name}`).toEqual([]);
+      }
+    }
+  });
 });
