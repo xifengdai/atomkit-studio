@@ -77,6 +77,15 @@ export async function openStudio(page: Page, projectId: string, runId?: string):
   await expect(page.locator('.preview-pane')).toBeVisible({ timeout: 30_000 });
 }
 
+/** Expand the default-collapsed Working Process panel for tests that inspect its tabs. */
+export async function expandWorkingProcess(page: Page): Promise<void> {
+  const panel = page.locator('.working-process');
+  await expect(panel).toBeVisible({ timeout: 30_000 });
+  const toggle = panel.locator('.process-header > button');
+  if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+  await expect(panel).not.toHaveClass(/collapsed/);
+}
+
 export async function createReadyCrm(request: APIRequestContext): Promise<CreatedProject> {
   const created = await createProjectViaApi(request, {
     prompt: 'Create a CRM with contacts, companies, status and persistent records.',

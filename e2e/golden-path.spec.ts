@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { createCustomer, expectCustomerRow, selectPreviewPage, uniqueSuffix } from './support/flows';
+import { createCustomer, expandWorkingProcess, expectCustomerRow, selectPreviewPage, uniqueSuffix } from './support/flows';
 
 test.describe('reviewer golden path', () => {
   test('dashboard creates a working CRM, persists records, and applies a chat edit', async ({ page }) => {
@@ -18,6 +18,7 @@ test.describe('reviewer golden path', () => {
     await expect(page.locator('.runtime-hero h1').first()).toBeVisible({ timeout: 30_000 });
 
     await expect(page.locator('.provider-trigger')).toContainText(/Local Rule Agents|本地规则\s*Agent/);
+    await expandWorkingProcess(page);
     await expect(page.getByRole('button', { name: /(?:Processed steps|处理步骤|已处理步骤|处理记录)[^0-9(（]*[(（]\s*[1-9]\d*\s*[)）]/ })).toBeVisible({ timeout: 30_000 });
 
     const customer = await createCustomer(page, suffix);
@@ -34,6 +35,7 @@ test.describe('reviewer golden path', () => {
 
     await expect(page.locator('.runtime-hero h1').first()).toHaveText('E2E CRM workspace', { timeout: 45_000 });
     await expect(page.locator('.app-runtime').first()).toHaveCSS('--runtime-primary', '#059669');
+    await expandWorkingProcess(page);
     await expect(page.getByRole('button', { name: /(?:Processed steps|处理步骤|已处理步骤|处理记录)[^0-9(（]*[(（]\s*[1-9]\d*\s*[)）]/ })).toBeVisible();
   });
 });

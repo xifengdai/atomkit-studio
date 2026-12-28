@@ -231,6 +231,9 @@ test.describe('Studio workspaces', () => {
     await expect(page.locator('.studio-page')).toBeVisible();
     await expect(page).not.toHaveURL(new RegExp(`run=${missingRunId}`));
     await expect(page.locator('.working-process')).toBeVisible();
+    await expect(page.locator('.working-process')).toHaveClass(/collapsed/);
+    await page.locator('.working-process .process-header > button').click();
+    await expect(page.locator('.working-process')).not.toHaveClass(/collapsed/);
     await expect(page.locator('.process-event').first()).toBeVisible({ timeout: 15_000 });
 
     await page.waitForTimeout(2_600);
@@ -331,8 +334,13 @@ test.describe('Studio workspaces', () => {
     }).first();
     const initialProcessButton = initialSummary.getByRole('button', { name: /查看该 Run 的 Agent 过程/ });
     await expect(initialProcessButton).toBeVisible({ timeout: 30_000 });
+    // Entering the project defaults the Working Process panel to collapsed.
+    await expect(page.locator('.working-process')).toHaveClass(/collapsed/);
+    await expect(page.locator('.working-process .process-header > button')).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('.working-process .process-body')).toHaveCount(0);
     await initialProcessButton.click();
     await expect(page).toHaveURL(new RegExp(`run=${project.runId}`));
+    await expect(page.locator('.working-process')).not.toHaveClass(/collapsed/);
     await expect(page.locator('.working-process .process-event').first()).toBeVisible({ timeout: 20_000 });
 
     const sticky = await page.locator('.chat-scroll').evaluate((scroll) => {

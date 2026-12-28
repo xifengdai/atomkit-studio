@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { waitForRun } from './support/flows';
+import { expandWorkingProcess, waitForRun } from './support/flows';
 
 test.describe('single-agent fast path', () => {
   test('dashboard Team off creates and displays a real Solo run', async ({ page, request }) => {
@@ -30,6 +30,7 @@ test.describe('single-agent fast path', () => {
     await expect(page.locator('.provider-trigger')).toContainText(/Single Agent|单 Agent/);
     await expect(page.locator('.process-mode')).toHaveText(/single-agent|单 Agent/);
 
+    await expandWorkingProcess(page);
     await page.getByRole('button', { name: /(?:Agents|Agent 消息|智能体)[^0-9(（]*[(（]\s*[1-9]\d*\s*[)）]/ }).click();
     await expect(page.locator('.agent-message-alex').first()).toBeVisible();
     await expect(page.locator('.agent-message-validator').first()).toBeVisible();

@@ -61,7 +61,9 @@ function statusTone(status?: string): 'neutral' | 'success' | 'warning' | 'dange
 
 export function WorkingProcess({ run, events, focusSignal = 0 }: WorkingProcessProps) {
   const t = useT();
-  const [collapsed, setCollapsed] = useState(false);
+  // Entering a project (or switching runs) keeps the process panel collapsed;
+  // chat process links or the header toggle can expand it on demand.
+  const [collapsed, setCollapsed] = useState(true);
 
   useEffect(() => {
     if (focusSignal > 0) setCollapsed(false);
