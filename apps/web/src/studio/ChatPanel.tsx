@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { Send, Square, Sparkles, User, Bot, Crosshair, X, Zap, Users, Loader2 } from 'lucide-react';
+import { Send, Square, Sparkles, User, Bot, Crosshair, X, Users, Loader2 } from 'lucide-react';
 import { useInteractions, useMessages, useRespondInteraction, useStopRun } from '../lib/queries';
 import { isActiveRunStatus } from '../lib/run-status';
 import { useToast } from '../components/Toast';
 import { cn, formatDateTime } from '../lib/format';
 import type { AgentEvent, CreatedMessageResponse, Interaction, Message, Run, SelectionContext } from '../lib/types';
 import { WorkingProcess } from './WorkingProcess';
+import { QuickPrompts } from './QuickPrompts';
 import { QuestionCard } from './QuestionCard';
 import { QueueDock } from './QueueDock';
 import { SHORT_ROLE_LABELS, runStatusLabel } from './event-labels';
@@ -198,9 +199,7 @@ export function ChatPanel({
             <button type="button" aria-label={t('清除选中上下文')} onClick={onClearSelection}><X size={13} /></button>
           </div>
         )}
-        <div className="quick-prompts">
-          {QUICK_PROMPTS.map((prompt) => <button key={prompt} type="button" onClick={() => void send(prompt)} disabled={sending}><Zap size={12} /> {t(prompt)}</button>)}
-        </div>
+        <QuickPrompts prompts={QUICK_PROMPTS} disabled={sending} onSelect={(prompt) => void send(prompt)} />
         <div className="chat-composer">
           <textarea
             value={draft}

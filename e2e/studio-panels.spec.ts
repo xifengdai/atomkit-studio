@@ -288,6 +288,37 @@ test.describe('Studio workspaces', () => {
     }, { timeout: 45_000 }).toBe(0);
   });
 
+  test('quick prompt chips expose scroll arrows when overflowing', async ({ page, request }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const project = await createReadyCrm(request);
+    await openStudio(page, project.projectId, project.runId);
+
+    const shell = page.locator('.quick-prompts-shell');
+    const scroller = page.locator('.quick-prompts');
+    await expect(shell).toBeVisible({ timeout: 30_000 });
+    const geometry = await scroller.evaluate((element) => ({
+      scrollWidth: element.scrollWidth,
+      clientWidth: element.clientWidth,
+      scrollLeft: element.scrollLeft,
+    }));
+    expect(geometry.scrollWidth).toBeGreaterThan(geometry.clientWidth);
+
+    const rightArrow = shell.getByRole('button', { name: /向右查看更多快捷指令|Show more quick prompts/ });
+    const leftArrow = shell.getByRole('button', { name: /向左查看更多快捷指令|Show earlier quick prompts/ });
+    await expect(rightArrow).toBeVisible();
+    await expect(leftArrow).toHaveCount(0);
+
+    await rightArrow.click();
+    await expect.poll(async () => scroller.evaluate((element) => element.scrollLeft)).toBeGreaterThan(1);
+    await expect(leftArrow).toBeVisible();
+
+    await scroller.evaluate((element) => { element.scrollLeft = element.scrollWidth; });
+    await expect(rightArrow).toHaveCount(0);
+    await leftArrow.click();
+    await expect.poll(async () => scroller.evaluate((element) => element.scrollLeft)).toBeLessThan(geometry.scrollWidth - geometry.clientWidth);
+  });
+
   test('Working Process stays pinned while chat scrolls and process links focus the run', async ({ page, request }) => {
     test.setTimeout(120_000);
     await page.setViewportSize({ width: 1280, height: 720 });

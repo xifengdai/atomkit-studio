@@ -56,6 +56,8 @@ export const enStudio: Dictionary = {
   '增加搜索': 'Add search',
   '新增常见问题': 'Add an FAQ section',
   '完善发布检查': 'Improve publish checks',
+  '向左查看更多快捷指令': 'Show earlier quick prompts',
+  '向右查看更多快捷指令': 'Show more quick prompts',
   'Run 进行中；发送后会进入持久化 Queue…':
     'Run in progress; sending will enqueue the message in the persistent Queue…',
   '继续描述修改，Enter 发送，Shift+Enter 换行':
